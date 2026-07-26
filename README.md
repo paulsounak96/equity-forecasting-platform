@@ -1,7 +1,5 @@
 # Alternative Data to Equity Forecasting Platform
 
-**Senior Data Engineer / Applied Scientist Portfolio Project**
-
 An end-to-end alternative-data-driven equity forecasting platform that ingests heterogeneous signals from four public sources, transforms them into coverage-aware features, and evaluates their incremental predictive value over market-only baselines.
 
 The central question: **Given noisy, partially missing alternative data, when does it actually help forecasting, and how do we explain that honestly?**
@@ -29,15 +27,15 @@ The user provides a stock ticker. The system returns:
 │  app.py (Streamlit UI) ← entry point                                │
 ├─────────────────────────────────────────────────────────────────────┤
 │  INGESTION LAYER (ingestion/)                                       │
-│  ┌──────────┐ ┌──────────┐ ┌──────────────┐ ┌───────────┐         │
-│  │  Market   │ │  Reddit  │ │ Yahoo News   │ │  Finviz   │         │
+│  ┌──────────┐ ┌──────────┐ ┌──────────────┐ ┌───────────┐           │
+│  │  Market   │ │  Reddit  │ │ Yahoo News   │ │  Finviz   │          │
 │  │ (yfinance)│ │  (PRAW)  │ │ (.news API)  │ │(finviz lib)│         │
-│  └──────────┘ └──────────┘ └──────────────┘ └───────────┘         │
-│  ┌──────────┐ ┌──────────────────────────────────────────┐         │
+│  └──────────┘ └──────────┘ └──────────────┘ └───────────┘           │
+│  ┌──────────┐ ┌──────────────────────────────────────────┐          │
 │  │SEC EDGAR │ │  Go Fetcher (optional, concurrent I/O)    │         │
 │  │(JSON API)│ │  services/go-scraper (goroutines + rate   │         │
 │  └──────────┘ │  limiting + exponential backoff)          │         │
-│               └──────────────────────────────────────────┘         │
+│               └──────────────────────────────────────────┘          │
 ├─────────────────────────────────────────────────────────────────────┤
 │  FEATURE ENGINEERING (features/)                                    │
 │  market | text | social | fundamental | vision | aggregation        │
@@ -49,12 +47,10 @@ The user provides a stock ticker. The system returns:
 │  Explainability: Feature attribution + delta interpretation         │
 ├─────────────────────────────────────────────────────────────────────┤
 │  AGENT LAYER (agents/)                                              │
-│  Keyword agent (built-in) + LLM agent (GPT-4o-mini, optional)      │
+│  Keyword agent (built-in) + LLM agent (GPT-4o-mini, optional)       │
 │  MCP tool interface for structured queries                          │
 └─────────────────────────────────────────────────────────────────────┘
 ```
-
----
 
 ## Data Sources
 
