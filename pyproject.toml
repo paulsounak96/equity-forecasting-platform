@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "alternative-data-equity-forecasting"
+version = "2.0.0"
+description = "Alternative-data-driven equity forecasting platform with coverage-aware features and honest uncertainty"
+requires-python = ">=3.10"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
