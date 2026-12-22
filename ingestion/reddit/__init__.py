@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -111,6 +112,11 @@ def fetch_reddit_signals(
         except OSError:
             pass
 
+    error = None
+    if not posts:
+        has_credentials = os.environ.get("REDDIT_CLIENT_ID") and os.environ.get("REDDIT_CLIENT_SECRET")
+        error = "reddit_unavailable" if has_credentials else "reddit_credentials_missing"
+
     return posts, RedditIngestionResult(
         source=source,
         ticker=ticker,
@@ -120,7 +126,7 @@ def fetch_reddit_signals(
         coverage_start=posts[0].created_utc if posts else None,
         coverage_end=posts[-1].created_utc if posts else None,
         staleness_seconds=0,
-        error="reddit_unavailable" if not posts else None,
+        error=error,
     )
 
 

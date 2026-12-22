@@ -84,7 +84,8 @@ def fetch_fundamentals(
             if cached.get("source") == "finviz" and (now - cached_at).total_seconds() < 4 * 3600:
                 snap = FundamentalSnapshot(**{k: v for k, v in cached["data"].items()
                                              if k in FundamentalSnapshot.__dataclass_fields__})
-                fields = sum(1 for v in asdict(snap).values() if v is not None) - 2  # exclude ticker, fetched_at
+                fields = sum(1 for key, value in asdict(snap).items()
+                             if value is not None and key not in ("ticker", "fetched_at", "chart_url"))
                 return snap, FundamentalsIngestionResult(
                     source="fundamentals_cache",
                     ticker=ticker,
@@ -113,7 +114,7 @@ def fetch_fundamentals(
         pass
 
     fields = sum(1 for k, v in asdict(snapshot).items()
-                 if v is not None and k not in ("ticker", "fetched_at"))
+                 if v is not None and k not in ("ticker", "fetched_at", "chart_url"))
 
     return snapshot, FundamentalsIngestionResult(
         source=source,
@@ -162,7 +163,6 @@ def _try_finviz_fetch(ticker: str, now: datetime) -> FundamentalSnapshot | None:
             price_current=safe_float(data.get("Price")),
             week_52_high=safe_float(data.get("52W High")),
             week_52_low=safe_float(data.get("52W Low")),
-            chart_url=f"https://finviz.com/chart.ashx?t={ticker.upper()}&ty=c&ta=1&p=d",
         )
         return snapshot
 

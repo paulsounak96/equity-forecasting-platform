@@ -4,16 +4,29 @@ Research prototype for comparing market-only equity forecasts with signals from 
 
 ## Current behavior
 
-- Market prices come from `yfinance`. The market-only direction endpoint trains a logistic model on lagged returns and predicts the next unobserved return.
+- Market prices come from `yfinance`. Daily bars stop at the last session complete by 5 p.m. New York time. The market-only direction endpoint trains a logistic model on lagged returns and predicts the next unobserved return.
 - Reddit requires `REDDIT_CLIENT_ID` and `REDDIT_CLIENT_SECRET`. News uses `yfinance`; Finviz uses `finvizfinance`; SEC submissions use the public EDGAR JSON API. Unavailable sources return empty results. Source coverage is reported separately from predictive value.
 - The API's direction forecast is **baseline only** until a dated historical alternative-data panel is available. A current alternative-data snapshot cannot be used to backtest an augmented model.
-- ARIMA, exponential smoothing, Random Forest, and XGBoost value models have chronological holdout metrics and forward trajectories. The value API currently uses market history only. Alternative-data lift is not established by those metrics.
+- ARIMA, exponential smoothing, Random Forest, and XGBoost value models have chronological holdout diagnostics and forward trajectories from market history only. The API returns `null` for augmented value fields. The holdout errors use different prediction protocols and should not be used to rank models.
 - SEC ingestion retrieves filing metadata, not filing body text. Features include form counts and filing recency; a title-based sentiment value is also available but should not be treated as risk-factor or MD&A analysis.
-- Vision and legacy product-signal modules are experimental and are not evidence of a live alternative-data forecast.
+- The Streamlit app has one entry point, `app.py`. It shows market-only forecasts and four recent alternative-source cards with counts, observation times, cache age, and missing states. The retired Finviz chart path is not used by the app.
 
 ## Run
 
-Use Python 3.10+ and create a virtual environment with `uv venv .venv`. Activate it, then run `uv pip install -r requirements.txt`. Start the UI with `streamlit run app.py` or the API with `uvicorn api.main:app --reload`. Run tests with `python -m pytest tests -q`. Go is optional; build the fetcher from `services/go-scraper` with `go build -o go-scraper.exe ./cmd`.
+Use Python 3.10+ and `uv`:
+
+```powershell
+uv venv .venv
+. .\.venv\Scripts\Activate.ps1
+uv pip install -r requirements.txt
+streamlit run app.py
+```
+
+Select AAPL and click **Run research**. Read the market-only next-session direction and seven-session value paths, then inspect each source card. The source count reports availability, not forecast confidence. Missing credentials or denied source access leave that card unavailable. The first run can take a minute while value models fit; subsequent runs use a 15-minute UI cache.
+
+For a short walkthrough: show the latest market session and direction estimate, compare the four value paths while reading the holdout caveat, then open the alternative-source cards and point out observation time, cache age, and any missing fields. The blue notice explains why no augmented prediction is displayed. `GET /forecast/value/AAPL?horizon_days=7` exposes the same market-only value model family with `null` augmented fields.
+
+Start the API with `uvicorn api.main:app --reload` or run the Python checks with `python -m pytest tests -q`. Go is optional; from `services/go-scraper`, run `go test ./...` and `go build -o go-scraper.exe ./cmd`. The executable is Git-ignored. The Go binary is a generic concurrent HTTP fetcher. Its request pacing and retries are covered by local HTTP tests; source-specific authentication remains in the Python adapters.
 
 API endpoints: `GET /health`, `GET /tickers`, `POST /forecast`, `GET /coverage/{ticker}`, and `GET /forecast/value/{ticker}?horizon_days=7`.
 
@@ -21,4 +34,4 @@ Set `REDDIT_CLIENT_ID`, `REDDIT_CLIENT_SECRET`, and a descriptive `REDDIT_USER_A
 
 ## Research gap
 
-The main next step is to persist timestamped raw observations and build a ticker-by-trading-day feature panel with an explicit information cutoff. Then evaluate identical expanding-window splits for market-only and augmented models, fit preprocessing within each training fold, and report paired out-of-sample lift with coverage and missingness. Historical Finviz snapshots and SEC filing text need separate collection before those features can be evaluated point in time. The current implementation should be treated as a prototype, not as a validated trading signal.
+The next experiment can start from historical daily prices and SEC filing metadata available on demand. It does not require waiting for daily snapshots to accumulate. Build a ticker-by-trading-session panel with a fixed information cutoff and conservative filing availability rule, then evaluate identical expanding-window splits for market-only and filing-augmented models. Fit preprocessing within each training fold, and report paired out-of-sample results with coverage and missingness. Current Reddit, news, and Finviz snapshots remain descriptive until a permitted dated archive is available. This is a research prototype, not a validated trading signal.

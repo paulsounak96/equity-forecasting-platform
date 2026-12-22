@@ -57,7 +57,9 @@ def test_value_forecasts_have_predictions_and_metrics():
     for m in out.models:
         assert m.actual_last is not None
         assert m.baseline_pred is not None
-        assert m.augmented_pred is not None
+        assert m.augmented_pred is None
+        assert m.augmented_metrics.mae is None
+        assert m.augmented_trajectory == []
         assert m.baseline_metrics.mae is not None
         assert m.baseline_metrics.rmse is not None
 

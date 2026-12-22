@@ -4,6 +4,7 @@ __pycache__/
 .venv/
 .uv-cache/
 .go-cache/
+services/go-scraper/go-scraper.exe
 services/go-scraper/.go-cache/
 AGENTS.md
 RESEARCH_PLAN.local.md

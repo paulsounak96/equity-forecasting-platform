@@ -326,7 +326,7 @@ def get_signal_coverage(ticker: str) -> dict:
         return {"ticker": ticker, "overall_coverage": 0.0, "sources_available": 0, "error": str(e)}
 
 
-def run_baseline_forecast(ticker: str) -> dict:
+def run_baseline_forecast(ticker: str, snapshots: list | None = None) -> dict:
     """Tool: Run baseline (market-only) forecast.
 
     Returns prediction direction and probability.
@@ -335,7 +335,8 @@ def run_baseline_forecast(ticker: str) -> dict:
         from ingestion.market import fetch_market_data
         from features.market_features import compute_market_features as compute_mkt
 
-        snapshots, ingestion = fetch_market_data(ticker)
+        if snapshots is None:
+            snapshots, _ = fetch_market_data(ticker)
         if not snapshots or len(snapshots) < 60:
             return {
                 "success": False,

@@ -15,8 +15,16 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 logger = logging.getLogger(__name__)
+
+
+def _exclusive_market_end(now: datetime) -> str:
+    """Exclude the current New York session until the 5 p.m. research cutoff."""
+    local = now.astimezone(ZoneInfo("America/New_York"))
+    end_day = local.date() + timedelta(days=1) if local.hour >= 17 else local.date()
+    return end_day.isoformat()
 
 
 @dataclass
@@ -72,7 +80,8 @@ def fetch_market_data(
         try:
             cached = json.loads(cache_file.read_text(encoding="utf-8"))
             cached_at = datetime.fromisoformat(cached["fetched_at"])
-            if (now - cached_at).total_seconds() < 4 * 3600:
+            if ((now - cached_at).total_seconds() < 4 * 3600
+                    and _exclusive_market_end(cached_at) == _exclusive_market_end(now)):
                 snapshots = [MarketSnapshot(**row) for row in cached["data"]]
                 return snapshots, IngestionResult(
                     source="market_cache",
@@ -92,7 +101,7 @@ def fetch_market_data(
         df = yf.download(
             ticker,
             start=start_date.strftime("%Y-%m-%d"),
-            end=now.strftime("%Y-%m-%d"),
+            end=_exclusive_market_end(now),
             progress=False,
             auto_adjust=False,
         )

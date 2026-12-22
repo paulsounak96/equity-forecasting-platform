@@ -87,6 +87,8 @@ class TestValueForecastEndpoint:
             assert "RandomForest" in names
             assert "XGBoost" in names
             assert "ExponentialSmoothing" in names
+            assert all(model["augmented_pred"] is None for model in data["models"])
+            assert all(model["augmented_mae"] is None for model in data["models"])
 
     def test_value_forecast_bad_ticker(self, client):
         # May return 503 if market data cannot be fetched for invalid ticker

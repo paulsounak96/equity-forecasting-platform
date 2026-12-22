@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -121,6 +122,10 @@ def fetch_filings(
         except OSError:
             pass
 
+    error = None
+    if not filings:
+        error = "filings_unavailable" if os.environ.get("SEC_USER_AGENT") else "sec_user_agent_missing"
+
     return filings, FilingsIngestionResult(
         source=source,
         ticker=ticker,
@@ -129,7 +134,7 @@ def fetch_filings(
         coverage_start=filings[0].filed_date if filings else None,
         coverage_end=filings[-1].filed_date if filings else None,
         staleness_seconds=0,
-        error="filings_unavailable" if not filings else None,
+        error=error,
     )
 
 

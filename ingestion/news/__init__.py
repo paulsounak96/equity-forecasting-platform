@@ -1,10 +1,4 @@
-"""Yahoo Finance News ingestion — headlines, publishers, timestamps.
-
-Source: yfinance .news property (already installed).
-No API key required, no CAPTCHA, no rate limit concerns.
-
-If yfinance news fails, falls back gracefully with empty result.
-"""
+"""Best-effort Yahoo Finance headlines from yfinance."""
 from __future__ import annotations
 
 import hashlib
@@ -67,7 +61,7 @@ def fetch_news_signals(
         try:
             cached = json.loads(cache_file.read_text(encoding="utf-8"))
             cached_at = datetime.fromisoformat(cached["fetched_at"])
-            if (now - cached_at).total_seconds() < 3600:
+            if cached.get("schema_version") == 2 and (now - cached_at).total_seconds() < 3600:
                 articles = [NewsArticle(**a) for a in cached["articles"]]
                 return articles, NewsIngestionResult(
                     source="news_cache",
@@ -88,6 +82,7 @@ def fetch_news_signals(
     # Cache
     if articles:
         payload = {
+            "schema_version": 2,
             "fetched_at": now.isoformat(),
             "ticker": ticker.upper(),
             "articles": [asdict(a) for a in articles],
@@ -108,53 +103,47 @@ def fetch_news_signals(
     )
 
 
+def _parse_news_item(ticker: str, item: dict) -> NewsArticle | None:
+    content = item.get("content") if isinstance(item.get("content"), dict) else item
+    title = content.get("title")
+    published = content.get("pubDate") or item.get("providerPublishTime")
+    if not title or not published:
+        return None
+
+    try:
+        if isinstance(published, (int, float)):
+            published_at = datetime.fromtimestamp(published, tz=timezone.utc)
+        else:
+            published_at = datetime.fromisoformat(str(published).replace("Z", "+00:00"))
+            if published_at.tzinfo is None:
+                return None
+        published_at = published_at.astimezone(timezone.utc)
+    except (ValueError, TypeError, OverflowError):
+        return None
+
+    provider = content.get("provider")
+    publisher = provider.get("displayName", "unknown") if isinstance(provider, dict) else content.get("publisher", "unknown")
+    click = content.get("clickThroughUrl")
+    url = click.get("url") if isinstance(click, dict) else content.get("canonicalUrl", {}).get("url") if isinstance(content.get("canonicalUrl"), dict) else content.get("link")
+    article_id = item.get("id") or hashlib.md5(f"{ticker}_{title}_{published_at.isoformat()}".encode()).hexdigest()[:12]
+    return NewsArticle(
+        article_id=str(article_id),
+        title=title,
+        publisher=publisher,
+        published_at=published_at.isoformat(),
+        ticker=ticker.upper(),
+        url=url,
+        related_tickers=item.get("relatedTickers", []),
+    )
+
+
 def _fetch_yfinance_news(ticker: str) -> list[NewsArticle]:
-    """Fetch news from yfinance. Returns empty list on failure."""
+    """Fetch timestamped news from yfinance. Returns empty list on failure."""
     try:
         import yfinance as yf
 
-        t = yf.Ticker(ticker)
-        raw_news = t.news if hasattr(t, "news") else []
-
-        if not raw_news:
-            return []
-
-        articles = []
-        for item in raw_news:
-            # yfinance news items have varying structure
-            title = item.get("title", "")
-            publisher = item.get("publisher", "unknown")
-            link = item.get("link", None)
-
-            # Timestamp handling
-            pub_ts = item.get("providerPublishTime")
-            if pub_ts:
-                pub_dt = datetime.fromtimestamp(pub_ts, tz=timezone.utc).isoformat()
-            else:
-                pub_dt = datetime.now(timezone.utc).isoformat()
-
-            # Thumbnail
-            thumbnail = None
-            thumbnails = item.get("thumbnail", {})
-            if isinstance(thumbnails, dict):
-                resolutions = thumbnails.get("resolutions", [])
-                if resolutions:
-                    thumbnail = resolutions[0].get("url")
-
-            # Related tickers
-            related = item.get("relatedTickers", [])
-
-            article_id = hashlib.md5(f"{ticker}_{title}_{pub_dt}".encode()).hexdigest()[:12]
-            articles.append(NewsArticle(
-                article_id=article_id,
-                title=title,
-                publisher=publisher,
-                published_at=pub_dt,
-                ticker=ticker.upper(),
-                url=link,
-                thumbnail_url=thumbnail,
-                related_tickers=related if isinstance(related, list) else [],
-            ))
+        raw_news = yf.Ticker(ticker).news or []
+        articles = [parsed for item in raw_news if (parsed := _parse_news_item(ticker, item))]
 
         articles.sort(key=lambda a: a.published_at)
         return articles

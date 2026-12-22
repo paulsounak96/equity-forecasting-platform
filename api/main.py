@@ -161,7 +161,6 @@ def run_value_forecast(ticker: str, horizon_days: int = 1) -> ValueForecastRespo
     - Exponential Smoothing
     """
     from ingestion.market import fetch_market_data
-    from agents.tools.mcp_tools import get_text_signals
     from models.forecasting import compare_value_forecasts
 
     ticker_up = ticker.upper()
@@ -172,15 +171,11 @@ def run_value_forecast(ticker: str, horizon_days: int = 1) -> ValueForecastRespo
     closes = [float(s.adj_close) for s in snapshots]
     effective_date = snapshots[-1].date
 
-    # Use text signals as readily-available alt feature source for API run
-    text_result = get_text_signals(ticker_up)
-    alt_features = text_result.get("features", {}) if text_result.get("success") else {}
-
     comparison = compare_value_forecasts(
         ticker=ticker_up,
         closes=closes,
         effective_date=effective_date,
-        alt_features=alt_features,
+        alt_features=None,
         horizon_days=horizon_days,
         test_size=20,
     )
@@ -191,13 +186,13 @@ def run_value_forecast(ticker: str, horizon_days: int = 1) -> ValueForecastRespo
             ValueForecastModelResponse(
                 name=m.model_name,
                 baseline_pred=m.baseline_pred,
-                augmented_pred=m.augmented_pred,
+                augmented_pred=None,
                 actual_last=m.actual_last,
-                delta_pred=m.delta_pred,
+                delta_pred=None,
                 baseline_mae=m.baseline_metrics.mae,
-                augmented_mae=m.augmented_metrics.mae,
+                augmented_mae=None,
                 baseline_rmse=m.baseline_metrics.rmse,
-                augmented_rmse=m.augmented_metrics.rmse,
+                augmented_rmse=None,
             )
         )
 

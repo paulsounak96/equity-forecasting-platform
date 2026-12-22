@@ -4,4 +4,4 @@
 
 The market-only direction endpoint uses lagged market returns. It does not currently train an augmented live model. Alternative source observations are fetched for the current run, not stored as a dated historical training panel. The value models use only market history until such a panel exists. The model comparison code under `models/augmented/` and `models/evaluation/` is a prototype and should not be interpreted as measured alternative-data lift.
 
-EDGAR returns filing form, date, and URL metadata. Text features currently include form counts and filing recency; filing body text is not collected. Finviz chart images can be fetched, but no image model is fitted.
+EDGAR returns filing form, date, and URL metadata. Text features currently include form counts and filing recency; filing body text is not collected. The old Finviz chart module is outside the active workflow.

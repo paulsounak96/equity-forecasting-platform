@@ -1,17 +1,4 @@
-"""Time-series stock value forecasting models.
-
-Adds explicit future price forecasting alongside binary direction classification.
-Models implemented:
-1. ARIMA
-2. Random Forest Regressor
-3. XGBoost Regressor
-4. Exponential Smoothing
-
-Design:
-- Baseline forecasts use market-only lag features.
-- Augmented forecasts add alternative feature signals as exogenous regressors.
-- Rolling backtest is used for honest error comparison.
-"""
+"""Market-only value forecasting prototypes and chronological holdout diagnostics."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -262,16 +249,10 @@ def compare_value_forecasts(
     horizon_days: int = 1,
     test_size: int = 20,
 ) -> ForecastComparison:
-    """Train/evaluate baseline vs augmented value forecasting models.
+    """Train market-only value models and produce seven-session paths.
 
-    Baseline: market-only features.
-    Augmented: market + alternative features.
-
-    Returns outputs for:
-    - ARIMA
-    - Exponential Smoothing
-    - Random Forest
-    - XGBoost
+    ``alt_features`` is retained for older callers but ignored until a dated
+    alternative-feature training panel exists. Augmented fields stay empty.
     """
     close_arr = np.array(closes, dtype=float)
     if len(close_arr) < 40:
@@ -288,22 +269,9 @@ def compare_value_forecasts(
             models=[degraded_output],
         )
 
-    # A latest-only alternative snapshot has no historical observation time.
-    # It cannot be repeated across training and test rows without leakage.
-    alt_features = None
-
     # Build supervised datasets
     X_base, y, _ = _build_regression_dataset(close_arr, lag_days=5, alt_features=None)
-    X_aug, y_aug, _ = _build_regression_dataset(close_arr, lag_days=5, alt_features=alt_features or {})
-
-    # Align lengths conservatively
-    n = min(len(X_base), len(X_aug), len(y), len(y_aug))
-    X_base = X_base[:n]
-    X_aug = X_aug[:n]
-    y = y[:n]
-
     Xb_train, Xb_test, y_train, y_test = _train_test_split_time(X_base, y, test_size=test_size)
-    Xa_train, Xa_test, ya_train, ya_test = _train_test_split_time(X_aug, y, test_size=test_size)
 
     if len(y_test) == 0:
         degraded_output = ModelForecastOutput(
@@ -323,18 +291,11 @@ def compare_value_forecasts(
 
     # ARIMA
     arima_base_test = _forecast_arima(y_train, steps=len(y_test))
-    # For augmented ARIMA, use alt exog only if available
-    exog_train = Xa_train[:, Xb_train.shape[1]:] if Xa_train.shape[1] > Xb_train.shape[1] else None
-    exog_test = Xa_test[:, Xb_test.shape[1]:] if Xa_test.shape[1] > Xb_test.shape[1] else None
-    arima_aug_test = _forecast_arima(y_train, steps=len(y_test), exog_train=exog_train, exog_test=exog_test)
     arima_out = ModelForecastOutput(
         model_name="ARIMA",
         baseline_pred=float(arima_base_test[-1]),
-        augmented_pred=float(arima_aug_test[-1]),
         actual_last=float(y_test[-1]),
-        delta_pred=float(arima_aug_test[-1] - arima_base_test[-1]),
         baseline_metrics=_safe_metrics(y_test, arima_base_test),
-        augmented_metrics=_safe_metrics(y_test, arima_aug_test),
     )
     outputs.append(arima_out)
 
@@ -343,49 +304,40 @@ def compare_value_forecasts(
     exp_out = ModelForecastOutput(
         model_name="ExponentialSmoothing",
         baseline_pred=float(exp_base_test[-1]),
-        augmented_pred=float(exp_base_test[-1]),  # same model, no exogenous inputs
         actual_last=float(y_test[-1]),
-        delta_pred=0.0,
         baseline_metrics=_safe_metrics(y_test, exp_base_test),
-        augmented_metrics=_safe_metrics(y_test, exp_base_test),
     )
     outputs.append(exp_out)
 
     # Random Forest
     rf_base_test = _forecast_random_forest(Xb_train, y_train, Xb_test)
-    rf_aug_test = _forecast_random_forest(Xa_train, ya_train, Xa_test)
     rf_out = ModelForecastOutput(
         model_name="RandomForest",
         baseline_pred=float(rf_base_test[-1]),
-        augmented_pred=float(rf_aug_test[-1]),
         actual_last=float(y_test[-1]),
-        delta_pred=float(rf_aug_test[-1] - rf_base_test[-1]),
         baseline_metrics=_safe_metrics(y_test, rf_base_test),
-        augmented_metrics=_safe_metrics(y_test, rf_aug_test),
     )
     outputs.append(rf_out)
 
     # XGBoost
     xgb_base_test = _forecast_xgboost(Xb_train, y_train, Xb_test)
-    xgb_aug_test = _forecast_xgboost(Xa_train, ya_train, Xa_test)
     xgb_out = ModelForecastOutput(
         model_name="XGBoost",
         baseline_pred=float(xgb_base_test[-1]),
-        augmented_pred=float(xgb_aug_test[-1]),
         actual_last=float(y_test[-1]),
-        delta_pred=float(xgb_aug_test[-1] - xgb_base_test[-1]),
         baseline_metrics=_safe_metrics(y_test, xgb_base_test),
-        augmented_metrics=_safe_metrics(y_test, xgb_aug_test),
     )
     outputs.append(xgb_out)
 
     # ── Forward Trajectories (train on ALL data, forecast horizon_days) ──
-    _add_trajectories(outputs, close_arr, X_base, X_aug, y, horizon_days)
+    _add_trajectories(outputs, close_arr, X_base, y, horizon_days)
     for model in outputs:
         model.baseline_pred = model.baseline_trajectory[-1]
-        model.augmented_pred = model.augmented_trajectory[-1]
         model.actual_last = float(close_arr[-1])
-        model.delta_pred = model.augmented_pred - model.baseline_pred
+        model.augmented_pred = None
+        model.delta_pred = None
+        model.augmented_metrics = ForecastMetrics()
+        model.augmented_trajectory = []
 
     return ForecastComparison(
         ticker=ticker,
@@ -399,7 +351,6 @@ def _add_trajectories(
     outputs: list[ModelForecastOutput],
     close_arr: np.ndarray,
     X_base: np.ndarray,
-    X_aug: np.ndarray,
     y: np.ndarray,
     horizon_days: int,
     lag_days: int = 5,
@@ -409,30 +360,19 @@ def _add_trajectories(
     Trains on ALL available data and forecasts horizon_days into the future.
     Modifies outputs in-place by setting baseline_trajectory / augmented_trajectory.
     """
-    n_alt = X_aug.shape[1] - X_base.shape[1]
     current_market = np.array(
         [close_arr[-i] for i in range(1, lag_days + 1)]
         + [np.log(close_arr[-i] / close_arr[-i - 1]) for i in range(1, lag_days + 1)],
         dtype=float,
     )
     current_base = current_market
-    current_aug = np.concatenate((current_market, X_aug[-1, 2 * lag_days:]))
-
     # ARIMA
     arima_base_traj = _forecast_arima(y, steps=horizon_days).tolist()
-    if n_alt > 0:
-        exog_all = X_aug[:, X_base.shape[1]:]
-        exog_fwd = np.tile(exog_all[-1:], (horizon_days, 1))
-        arima_aug_traj = _forecast_arima(y, steps=horizon_days, exog_train=exog_all, exog_test=exog_fwd).tolist()
-    else:
-        arima_aug_traj = arima_base_traj
     outputs[0].baseline_trajectory = arima_base_traj
-    outputs[0].augmented_trajectory = arima_aug_traj
 
     # Exponential Smoothing (no exog support)
     exp_traj = _forecast_exp_smoothing(y, steps=horizon_days).tolist()
     outputs[1].baseline_trajectory = exp_traj
-    outputs[1].augmented_trajectory = exp_traj
 
     # Random Forest
     try:
@@ -441,13 +381,9 @@ def _add_trajectories(
         rf_b.fit(X_base, y)
         outputs[2].baseline_trajectory = _recursive_ml_forecast(rf_b, current_base, horizon_days, lag_days)
 
-        rf_a = RandomForestRegressor(n_estimators=200, max_depth=6, min_samples_leaf=4, random_state=42)
-        rf_a.fit(X_aug, y)
-        outputs[2].augmented_trajectory = _recursive_ml_forecast(rf_a, current_aug, horizon_days, lag_days)
     except Exception:
         fallback = [float(y[-1])] * horizon_days
         outputs[2].baseline_trajectory = fallback
-        outputs[2].augmented_trajectory = fallback
 
     # XGBoost
     try:
@@ -458,12 +394,6 @@ def _add_trajectories(
         xgb_b.fit(X_base, y)
         outputs[3].baseline_trajectory = _recursive_ml_forecast(xgb_b, current_base, horizon_days, lag_days)
 
-        xgb_a = xgb.XGBRegressor(n_estimators=250, max_depth=4, learning_rate=0.05,
-                                   subsample=0.9, colsample_bytree=0.9,
-                                   objective="reg:squarederror", random_state=42)
-        xgb_a.fit(X_aug, y)
-        outputs[3].augmented_trajectory = _recursive_ml_forecast(xgb_a, current_aug, horizon_days, lag_days)
     except Exception:
         fallback = [float(y[-1])] * horizon_days
         outputs[3].baseline_trajectory = fallback
-        outputs[3].augmented_trajectory = fallback

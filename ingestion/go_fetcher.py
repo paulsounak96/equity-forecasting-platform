@@ -4,16 +4,9 @@ Wraps the existing Go scraper binary to fetch URLs in parallel with
 rate limiting, retries, and exponential backoff — then parses the
 results back into Python for the ingestion modules.
 
-Advantages over Python-only fetching:
-- True concurrency (goroutines, not threads or asyncio)
-- Lower memory per connection
-- Faster for batch URL fetching (5-10x on 20+ URLs)
-- Built-in token-bucket rate limiting
-
-Disadvantages:
-- Requires Go binary to be compiled first
-- Extra subprocess overhead for small jobs (1-3 URLs)
-- Less flexible for API-specific auth (e.g., PRAW OAuth)
+This is a generic HTTP batch fetcher. Source-specific authentication and
+usage rules belong in the caller; the Streamlit research flow uses Python
+adapters for those sources.
 
 Usage:
     from ingestion.go_fetcher import GoFetcher
@@ -26,6 +19,7 @@ import json
 import logging
 import os
 import platform
+import shutil
 import subprocess
 import tempfile
 from dataclasses import dataclass, field
@@ -75,9 +69,21 @@ def compile_go_binary() -> bool:
     Returns True if compilation succeeded, False otherwise.
     """
     try:
+        go = shutil.which("go")
+        if go is None and platform.system() == "Windows":
+            candidate = Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "Go/bin/go.exe"
+            go = str(candidate) if candidate.exists() else None
+        if go is None:
+            return False
+
+        cache_dir = PROJECT_ROOT / ".go-cache"
+        cache_dir.mkdir(exist_ok=True)
+        env = os.environ.copy()
+        env["GOCACHE"] = str(cache_dir)
         result = subprocess.run(
-            ["go", "build", "-o", str(GO_BINARY_PATH), "./cmd"],
+            [go, "build", "-o", str(GO_BINARY_PATH), "./cmd"],
             cwd=str(GO_SCRAPER_DIR),
+            env=env,
             capture_output=True,
             text=True,
             timeout=60,
@@ -214,57 +220,18 @@ class GoFetcher:
 
 
 def generate_source_urls(ticker: str) -> dict[str, list[str]]:
-    """Generate fetchable URLs for all alternative data sources.
+    """Return the EDGAR endpoint when a contact identity is configured."""
+    import os
 
-    Returns a dict mapping source name to list of URLs the Go fetcher can grab.
-    These are public endpoints that return useful data without authentication.
-    """
-    ticker_upper = ticker.upper()
-
-    urls: dict[str, list[str]] = {}
-
-    # Reddit JSON API (no auth needed for public subreddits)
-    subreddits = ["stocks", "wallstreetbets", "investing", "options"]
-    reddit_urls = []
-    for sub in subreddits:
-        reddit_urls.append(
-            f"https://www.reddit.com/r/{sub}/search.json"
-            f"?q={ticker_upper}&sort=new&t=week&limit=25&restrict_sr=on"
-        )
-    urls["reddit"] = reddit_urls
-
-    # Finviz (main ticker page — contains all fundamental data)
-    urls["finviz"] = [
-        f"https://finviz.com/quote.ashx?t={ticker_upper}&ty=c&ta=1&p=d",
-    ]
-
-    # Finviz chart image
-    urls["finviz_chart"] = [
-        f"https://finviz.com/chart.ashx?t={ticker_upper}&ty=c&ta=1&p=d",
-    ]
-
-    # SEC EDGAR (submissions JSON — contains recent filings list)
-    # CIK lookup for known tickers
     cik_map = {
         "AAPL": "0000320193", "MSFT": "0000789019", "GOOGL": "0001652044",
         "AMZN": "0001018724", "META": "0001326801", "TSLA": "0001318605",
         "NVDA": "0001045810", "LOGI": "0001032975", "SONY": "0000313838",
     }
-    cik = cik_map.get(ticker_upper)
-    if cik:
-        urls["sec_edgar"] = [
-            f"https://data.sec.gov/submissions/CIK{cik}.json",
-        ]
-    else:
-        urls["sec_edgar"] = []
-
-    # Yahoo Finance News (via unofficial JSON endpoint)
-    urls["yahoo_news"] = [
-        f"https://query1.finance.yahoo.com/v8/finance/chart/{ticker_upper}?interval=1d&range=5d",
-    ]
-
-    return urls
-
+    cik = cik_map.get(ticker.upper())
+    if not cik or not os.environ.get("SEC_USER_AGENT"):
+        return {"sec_edgar": []}
+    return {"sec_edgar": [f"https://data.sec.gov/submissions/CIK{cik}.json"]}
 
 def parse_reddit_json(content: str) -> list[dict]:
     """Parse Reddit JSON search results into post dicts."""
