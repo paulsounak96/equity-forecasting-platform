@@ -1,17 +1,17 @@
-"""SEC EDGAR filing ingestion — 10-K, 10-Q, 8-K text excerpts.
+"""SEC EDGAR filing metadata ingestion — 10-K, 10-Q, and 8-K.
 
 Source: SEC EDGAR (sec.gov), public data.
 Access: Free API, no auth (just User-Agent header required).
 Rate limit: 10 requests/sec. No CAPTCHA.
 
-If SEC fetch fails, falls back to synthetic filing data.
+On SEC fetch failure, returns no filings.
 """
 from __future__ import annotations
 
 import hashlib
 import json
 import logging
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -70,7 +70,7 @@ def fetch_filings(
 ) -> tuple[list[FilingRecord], FilingsIngestionResult]:
     """Fetch recent SEC filings for a ticker.
 
-    Tries EDGAR API first; on failure, falls back to synthetic filing data.
+    Uses the EDGAR submissions API.
     Never crashes.
     """
     if cache_dir is None:
@@ -85,7 +85,7 @@ def fetch_filings(
         try:
             cached = json.loads(cache_file.read_text(encoding="utf-8"))
             cached_at = datetime.fromisoformat(cached["fetched_at"])
-            if (now - cached_at).total_seconds() < 24 * 3600:
+            if cached.get("source") == "sec_edgar" and (now - cached_at).total_seconds() < 24 * 3600:
                 filings = [FilingRecord(**f) for f in cached["filings"]]
                 return filings, FilingsIngestionResult(
                     source="filings_cache",
@@ -105,16 +105,14 @@ def fetch_filings(
     if cik:
         filings = _try_edgar_fetch(ticker, cik, lookback_days)
 
-    if filings is None:
-        filings = _generate_synthetic_filings(ticker, lookback_days, now)
-        source = "filings_synthetic"
-    else:
-        source = "sec_edgar"
+    source = "sec_edgar" if filings is not None else "filings_unavailable"
+    filings = filings or []
 
     # Cache
     if filings:
         payload = {
             "fetched_at": now.isoformat(),
+            "source": source,
             "ticker": ticker.upper(),
             "filings": [asdict(f) for f in filings],
         }
@@ -131,6 +129,7 @@ def fetch_filings(
         coverage_start=filings[0].filed_date if filings else None,
         coverage_end=filings[-1].filed_date if filings else None,
         staleness_seconds=0,
+        error="filings_unavailable" if not filings else None,
     )
 
 
@@ -141,13 +140,19 @@ def _try_edgar_fetch(
 ) -> list[FilingRecord] | None:
     """Attempt to fetch from SEC EDGAR. Returns None on failure."""
     try:
+        import os
         import urllib.request
         import urllib.error
+
+        user_agent = os.environ.get("SEC_USER_AGENT")
+        if not user_agent:
+            logger.info("SEC_USER_AGENT is required for EDGAR requests")
+            return None
 
         url = f"https://data.sec.gov/submissions/CIK{cik}.json"
         req = urllib.request.Request(
             url,
-            headers={"User-Agent": "EquityForecasting research@example.com"},
+            headers={"User-Agent": user_agent},
         )
 
         with urllib.request.urlopen(req, timeout=10) as resp:
@@ -192,55 +197,3 @@ def _try_edgar_fetch(
     except Exception as e:
         logger.warning(f"EDGAR fetch unexpected error for {ticker}: {e}")
         return None
-
-
-def _generate_synthetic_filings(
-    ticker: str,
-    lookback_days: int,
-    now: datetime,
-) -> list[FilingRecord]:
-    """Generate synthetic SEC filing records for demonstration."""
-    import numpy as np
-
-    seed = int(hashlib.md5(f"sec_{ticker}".encode()).hexdigest()[:8], 16)
-    rng = np.random.default_rng(seed)
-
-    risk_excerpts = [
-        "We face intense competition in our markets and may not be able to maintain our competitive position.",
-        "Our business could be adversely affected by changes in global economic conditions.",
-        "We are subject to complex and evolving regulations regarding privacy and data protection.",
-        "Supply chain disruptions could materially impact our operations and financial results.",
-        "Changes in consumer preferences could reduce demand for our products and services.",
-    ]
-    mda_excerpts = [
-        "Revenue increased 12% year-over-year driven by strong demand in our core segments.",
-        "We continue to invest in research and development to maintain our technological leadership.",
-        "Operating margins expanded due to operational efficiencies and favorable product mix.",
-        "We expect continued growth in the coming quarter supported by new product launches.",
-        "Market conditions remain challenging but we are positioned well for long-term growth.",
-    ]
-
-    filings = []
-    # Generate 2-4 filings in the lookback period
-    n_filings = int(rng.integers(2, 5))
-
-    for i in range(n_filings):
-        days_ago = int(rng.integers(30, min(lookback_days, 365)))
-        filed_date = (now - timedelta(days=days_ago)).strftime("%Y-%m-%d")
-
-        form_type = rng.choice(["10-K", "10-Q", "10-Q", "8-K"])  # Q more common
-        filing_id = hashlib.md5(f"{ticker}_{i}_{filed_date}".encode()).hexdigest()[:12]
-
-        filings.append(FilingRecord(
-            filing_id=filing_id,
-            ticker=ticker.upper(),
-            cik=_TICKER_TO_CIK.get(ticker.upper(), "0000000000"),
-            filing_type=form_type,
-            filed_date=filed_date,
-            title=f"{ticker} {form_type} filed {filed_date}",
-            risk_factors_excerpt=rng.choice(risk_excerpts),
-            mda_excerpt=rng.choice(mda_excerpts),
-        ))
-
-    filings.sort(key=lambda f: f.filed_date)
-    return filings

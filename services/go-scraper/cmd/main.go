@@ -18,7 +18,7 @@ import (
 	"os"
 	"strings"
 
-	"amazon-product-intelligence/go-scraper/fetcher"
+	"equity-forecasting-platform/go-scraper/fetcher"
 )
 
 func main() {
@@ -56,6 +56,9 @@ func main() {
 	cfg.RequestsPerSecond = *rps
 	cfg.RawHTMLDir = *htmlDir
 	cfg.RawMetadataDir = *metaDir
+	if agent := os.Getenv("SEC_USER_AGENT"); agent != "" {
+		cfg.UserAgent = agent
+	}
 
 	w := fetcher.New(cfg)
 	results := w.Run(urls)
@@ -80,4 +83,3 @@ func main() {
 	enc.SetIndent("", "  ")
 	_ = enc.Encode(summary)
 }
-

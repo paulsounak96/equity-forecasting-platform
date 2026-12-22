@@ -1,7 +1,7 @@
 """Vision-based alternative data ingestion — Finviz chart images.
 
 Source: Finviz chart images (daily candlestick + volume).
-Used for chart pattern embedding and visual trend detection.
+Chart downloads are optional; image modeling is not implemented.
 
 Vision data is:
 - Optional (system works without it)
@@ -11,9 +11,8 @@ Vision data is:
 from __future__ import annotations
 
 import hashlib
-import json
 import logging
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -54,8 +53,7 @@ def fetch_vision_signals(
 ) -> tuple[list[ChartImageRecord], VisionIngestionResult]:
     """Fetch chart images from Finviz for visual pattern analysis.
 
-    Attempts to download the chart image. On failure (network, rate limit),
-    returns a record with the URL but no image bytes.
+    Attempts to download the chart image. On failure, returns no records.
     Never crashes.
     """
     if cache_dir is None:
@@ -67,7 +65,12 @@ def fetch_vision_signals(
 
     # Try to fetch the chart image
     image_bytes = _try_fetch_chart(chart_url)
-    source = "finviz_chart" if image_bytes else "finviz_chart_url_only"
+    source = "finviz_chart" if image_bytes else "finviz_chart_unavailable"
+    if image_bytes is None:
+        return [], VisionIngestionResult(
+            source=source, ticker=ticker, images_fetched=0, images_failed=1,
+            error="chart_unavailable",
+        )
 
     img_id = hashlib.md5(f"{ticker}_{now.strftime('%Y%m%d')}".encode()).hexdigest()[:12]
     record = ChartImageRecord(
@@ -77,17 +80,14 @@ def fetch_vision_signals(
         chart_type="daily",
         fetched_at=now.isoformat(),
         image_bytes=image_bytes,
-        quality_score=0.75 if image_bytes else 0.5,
+        quality_score=0.75,
     )
-
-    # Generate a synthetic embedding for v1 (in v2, run through CNN)
-    record.embedding = _generate_synthetic_embedding(ticker)
 
     return [record], VisionIngestionResult(
         source=source,
         ticker=ticker,
         images_fetched=1,
-        images_failed=0 if image_bytes else 0,  # URL-only is still a success
+        images_failed=0,
         staleness_seconds=0,
     )
 
@@ -107,21 +107,3 @@ def _try_fetch_chart(url: str) -> bytes | None:
     except Exception as e:
         logger.debug(f"Chart image fetch failed: {e}")
         return None
-
-
-def _generate_synthetic_embedding(ticker: str) -> list[float]:
-    """Generate a synthetic 32-dim embedding for demonstration.
-
-    In production, this would run the image through a pre-trained CNN
-    (e.g., ResNet-18) and extract features from the penultimate layer.
-    """
-    import numpy as np
-
-    seed = int(hashlib.md5(f"embed_{ticker}".encode()).hexdigest()[:8], 16)
-    rng = np.random.default_rng(seed)
-    embedding = rng.standard_normal(32)
-    # Normalize to unit vector
-    norm = np.linalg.norm(embedding)
-    if norm > 0:
-        embedding = embedding / norm
-    return embedding.tolist()

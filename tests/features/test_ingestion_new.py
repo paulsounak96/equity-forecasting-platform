@@ -68,11 +68,11 @@ class TestMarketIngestion:
 
 class TestRedditIngestion:
     def test_returns_posts(self, tmp_path):
-        """Reddit ingestion returns posts (synthetic fallback)."""
-        posts, result = fetch_reddit_signals("AAPL", "Apple Inc.", cache_dir=tmp_path)
+        with patch("ingestion.reddit._try_praw_fetch", return_value=None):
+            posts, result = fetch_reddit_signals("AAPL", "Apple Inc.", cache_dir=tmp_path)
         assert isinstance(result, RedditIngestionResult)
-        assert result.success
-        assert len(posts) > 0
+        assert not result.success
+        assert posts == []
         assert all(isinstance(p, RedditPost) for p in posts)
 
     def test_posts_have_ticker(self, tmp_path):
@@ -101,17 +101,17 @@ class TestNewsIngestion:
 
 class TestFundamentalsIngestion:
     def test_returns_snapshot(self, tmp_path):
-        """Fundamentals returns a snapshot (synthetic fallback)."""
-        snapshot, result = fetch_fundamentals("AAPL", cache_dir=tmp_path)
+        with patch("ingestion.fundamentals._try_finviz_fetch", return_value=None):
+            snapshot, result = fetch_fundamentals("AAPL", cache_dir=tmp_path)
         assert isinstance(result, FundamentalsIngestionResult)
-        assert result.success
+        assert not result.success
         assert isinstance(snapshot, FundamentalSnapshot)
         assert snapshot.ticker == "AAPL"
 
     def test_has_numeric_fields(self, tmp_path):
-        snapshot, _ = fetch_fundamentals("AAPL", cache_dir=tmp_path)
-        # Should have at least some fields populated
-        assert snapshot.pe_ratio is not None or snapshot.eps_ttm is not None
+        with patch("ingestion.fundamentals._try_finviz_fetch", return_value=None):
+            snapshot, _ = fetch_fundamentals("AAPL", cache_dir=tmp_path)
+        assert snapshot.pe_ratio is None
 
     def test_never_crashes(self, tmp_path):
         snapshot, result = fetch_fundamentals("BADTICKER", cache_dir=tmp_path)
@@ -120,11 +120,11 @@ class TestFundamentalsIngestion:
 
 class TestFilingsIngestion:
     def test_returns_filings(self, tmp_path):
-        """Filings returns records (synthetic fallback)."""
-        filings, result = fetch_filings("AAPL", cache_dir=tmp_path)
+        with patch("ingestion.filings._try_edgar_fetch", return_value=None):
+            filings, result = fetch_filings("AAPL", cache_dir=tmp_path)
         assert isinstance(result, FilingsIngestionResult)
-        assert result.success
-        assert len(filings) > 0
+        assert not result.success
+        assert filings == []
         assert all(isinstance(f, FilingRecord) for f in filings)
 
     def test_filings_have_type(self, tmp_path):
@@ -140,16 +140,18 @@ class TestFilingsIngestion:
 class TestVisionIngestion:
     def test_returns_chart_record(self, tmp_path):
         """Vision returns chart image record."""
-        records, result = fetch_vision_signals("AAPL", cache_dir=tmp_path)
+        with patch("ingestion.vision._try_fetch_chart", return_value=b"chart"):
+            records, result = fetch_vision_signals("AAPL", cache_dir=tmp_path)
         assert isinstance(result, VisionIngestionResult)
         assert result.success
         assert len(records) == 1
         assert isinstance(records[0], ChartImageRecord)
 
     def test_has_embedding(self, tmp_path):
-        records, _ = fetch_vision_signals("AAPL", cache_dir=tmp_path)
-        assert records[0].embedding is not None
-        assert len(records[0].embedding) == 32
+        with patch("ingestion.vision._try_fetch_chart", return_value=None):
+            records, result = fetch_vision_signals("AAPL", cache_dir=tmp_path)
+        assert records == []
+        assert not result.success
 
     def test_never_crashes(self, tmp_path):
         records, result = fetch_vision_signals("BADTICKER", cache_dir=tmp_path)

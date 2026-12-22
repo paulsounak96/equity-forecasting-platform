@@ -202,7 +202,7 @@ if analyze and ticker_input:
             from ingestion.news import NewsArticle, NewsIngestionResult
             from ingestion.fundamentals import FundamentalSnapshot, FundamentalsIngestionResult
             from ingestion.filings import FilingRecord, FilingsIngestionResult
-            from ingestion.vision import ChartImageRecord, VisionIngestionResult, _generate_synthetic_embedding
+            from ingestion.vision import ChartImageRecord, VisionIngestionResult
             from ingestion.go_fetcher import parse_reddit_json, parse_sec_json
 
             # Reddit from Go JSON
@@ -274,12 +274,11 @@ if analyze and ticker_input:
                 fetched_at=run_timestamp.isoformat(),
                 quality_score=0.75 if chart_fetched else 0.5,
             )]
-            vision_records[0].embedding = _generate_synthetic_embedding(ticker_input)
             vision_ingestion = VisionIngestionResult(
                 source="go_concurrent_finviz_chart",
                 ticker=ticker_input,
-                images_fetched=1,
-                images_failed=0,
+                images_fetched=1 if chart_fetched else 0,
+                images_failed=0 if chart_fetched else 1,
             )
 
             st.write(f"  💬 Reddit: {len(reddit_posts)} posts | "
@@ -414,7 +413,7 @@ if analyze and ticker_input:
                  f"(confidence: {agg_row.overall_confidence:.2f})")
 
         # ── 8. Model Training & Prediction ───────────────────────────────
-        st.write("🤖 **Step 8:** Training baseline (market-only) vs augmented (+ alt data) models…")
+        st.write("**Step 8:** Training the market-only direction model…")
         tracker.start_stage()
 
         # Build feature matrices from market history
@@ -423,7 +422,7 @@ if analyze and ticker_input:
 
         # Rolling dataset: features = last 5 returns; target = next return direction
         X_rows, y_rows = [], []
-        for i in range(5, len(returns) - 1):
+        for i in range(5, len(returns)):
             X_rows.append(returns[i-5:i].tolist())
             y_rows.append(1.0 if returns[i] > 0 else 0.0)
 
@@ -436,47 +435,10 @@ if analyze and ticker_input:
             X_market = np.array(X_rows)
             y = np.array(y_rows)
 
-            # Augmented: add alternative feature columns
-            alt_vals = []
-            if text_features and text_features.metadata.support_count > 0:
-                td = text_features.to_dict()
-                alt_vals.extend([
-                    float(td.get("text_sentiment_mean") or 0),
-                    float(td.get("text_polarity_skew") or 0),
-                    float(td.get("text_recency_weighted_sentiment") or 0),
-                ])
-            else:
-                alt_vals.extend([0.0, 0.0, 0.0])
-
-            if social_features and social_features.metadata.support_count > 0:
-                sd = social_features.to_dict()
-                alt_vals.extend([
-                    float(sd.get("social_posts_per_day_7d") or 0),
-                    float(sd.get("social_mean_score") or 0) / 1000.0,
-                    float(sd.get("social_mention_velocity_trend") or 0),
-                ])
-            else:
-                alt_vals.extend([0.0, 0.0, 0.0])
-
-            if fundamental_features and fundamental_features.metadata.support_count > 0:
-                fd = fundamental_features.to_dict()
-                alt_vals.extend([
-                    float(fd.get("fund_target_upside_pct") or 0) / 100.0,
-                    float(fd.get("fund_analyst_consensus") or 3.0) / 5.0,
-                    float(fd.get("fund_short_interest_z") or 0),
-                ])
-            else:
-                alt_vals.extend([0.0, 0.0, 0.0])
-
-            X_augmented = np.column_stack([X_market, np.tile(alt_vals, (len(X_market), 1))])
-
-            # Train on all but last, predict last
-            X_mkt_train, X_mkt_test = X_market[:-1], X_market[-1:]
-            X_aug_train, X_aug_test = X_augmented[:-1], X_augmented[-1:]
-            y_train = y[:-1]
-
+            X_mkt_train = X_market
+            X_mkt_test = returns[-5:].reshape(1, -1)
+            y_train = y
             X_mkt_train_n, X_mkt_test_n = normalize_features(X_mkt_train, X_mkt_test)
-            X_aug_train_n, X_aug_test_n = normalize_features(X_aug_train, X_aug_test)
 
             # Baseline logistic
             w_base = train_logistic_regression(X_mkt_train_n, y_train)
@@ -484,14 +446,8 @@ if analyze and ticker_input:
             baseline_prob = float(probs_b[0])
             baseline_dir = "up" if baseline_prob >= 0.5 else "down"
 
-            # Augmented logistic
-            w_aug = train_augmented_logistic(X_aug_train_n, y_train)
-            _, probs_a = predict_logistic_regression(X_aug_test_n, w_aug)
-            augmented_prob = float(probs_a[0])
-            augmented_dir = "up" if augmented_prob >= 0.5 else "down"
-
-            # Evaluation
-            eval_result = evaluate_models(X_market, X_augmented, y, ticker_input)
+            eval_result = None
+            tracker.mark_degraded(["historical_alternative_features_unavailable"])
         else:
             eval_result = None
             tracker.mark_degraded(["insufficient_training_data"])
@@ -524,6 +480,10 @@ if analyze and ticker_input:
             },
             horizon_days=7,
             test_size=20,
+        )
+        st.info(
+            "Alternative-data models are unavailable until dated historical signals "
+            "exist. Any augmented value fields currently repeat the market-only result."
         )
 
         # Finalize tracking
@@ -607,9 +567,9 @@ if analyze and ticker_input:
                 )
 
             st.caption(
-                "Trajectories are the **average** across ARIMA, ExponentialSmoothing, RandomForest, "
-                "and XGBoost models. Baseline uses only market lags; Augmented adds Reddit, News, "
-                "Finviz, and SEC signals. See per-model details below."
+                "Trajectories average the four market-only models. The augmented curve "
+                "currently duplicates the baseline because dated alternative-data history "
+                "is unavailable. Holdout errors are for market-only models."
             )
         else:
             # Single-day fallback

@@ -1,5 +1,5 @@
 # Alternative Data to Equity Forecasting Platform
-## Senior Data Engineer / Applied Scientist Portfolio Project
+## Historical design notes (some sections predate the current implementation)
 ## plan_updated.md
 
 ---

@@ -288,6 +288,10 @@ def compare_value_forecasts(
             models=[degraded_output],
         )
 
+    # A latest-only alternative snapshot has no historical observation time.
+    # It cannot be repeated across training and test rows without leakage.
+    alt_features = None
+
     # Build supervised datasets
     X_base, y, _ = _build_regression_dataset(close_arr, lag_days=5, alt_features=None)
     X_aug, y_aug, _ = _build_regression_dataset(close_arr, lag_days=5, alt_features=alt_features or {})
@@ -376,8 +380,12 @@ def compare_value_forecasts(
     outputs.append(xgb_out)
 
     # ── Forward Trajectories (train on ALL data, forecast horizon_days) ──
-    if horizon_days > 1:
-        _add_trajectories(outputs, close_arr, X_base, X_aug, y, horizon_days)
+    _add_trajectories(outputs, close_arr, X_base, X_aug, y, horizon_days)
+    for model in outputs:
+        model.baseline_pred = model.baseline_trajectory[-1]
+        model.augmented_pred = model.augmented_trajectory[-1]
+        model.actual_last = float(close_arr[-1])
+        model.delta_pred = model.augmented_pred - model.baseline_pred
 
     return ForecastComparison(
         ticker=ticker,
@@ -402,6 +410,13 @@ def _add_trajectories(
     Modifies outputs in-place by setting baseline_trajectory / augmented_trajectory.
     """
     n_alt = X_aug.shape[1] - X_base.shape[1]
+    current_market = np.array(
+        [close_arr[-i] for i in range(1, lag_days + 1)]
+        + [np.log(close_arr[-i] / close_arr[-i - 1]) for i in range(1, lag_days + 1)],
+        dtype=float,
+    )
+    current_base = current_market
+    current_aug = np.concatenate((current_market, X_aug[-1, 2 * lag_days:]))
 
     # ARIMA
     arima_base_traj = _forecast_arima(y, steps=horizon_days).tolist()
@@ -424,11 +439,11 @@ def _add_trajectories(
         from sklearn.ensemble import RandomForestRegressor
         rf_b = RandomForestRegressor(n_estimators=200, max_depth=6, min_samples_leaf=4, random_state=42)
         rf_b.fit(X_base, y)
-        outputs[2].baseline_trajectory = _recursive_ml_forecast(rf_b, X_base[-1], horizon_days, lag_days)
+        outputs[2].baseline_trajectory = _recursive_ml_forecast(rf_b, current_base, horizon_days, lag_days)
 
         rf_a = RandomForestRegressor(n_estimators=200, max_depth=6, min_samples_leaf=4, random_state=42)
         rf_a.fit(X_aug, y)
-        outputs[2].augmented_trajectory = _recursive_ml_forecast(rf_a, X_aug[-1], horizon_days, lag_days)
+        outputs[2].augmented_trajectory = _recursive_ml_forecast(rf_a, current_aug, horizon_days, lag_days)
     except Exception:
         fallback = [float(y[-1])] * horizon_days
         outputs[2].baseline_trajectory = fallback
@@ -441,13 +456,13 @@ def _add_trajectories(
                                    subsample=0.9, colsample_bytree=0.9,
                                    objective="reg:squarederror", random_state=42)
         xgb_b.fit(X_base, y)
-        outputs[3].baseline_trajectory = _recursive_ml_forecast(xgb_b, X_base[-1], horizon_days, lag_days)
+        outputs[3].baseline_trajectory = _recursive_ml_forecast(xgb_b, current_base, horizon_days, lag_days)
 
         xgb_a = xgb.XGBRegressor(n_estimators=250, max_depth=4, learning_rate=0.05,
                                    subsample=0.9, colsample_bytree=0.9,
                                    objective="reg:squarederror", random_state=42)
         xgb_a.fit(X_aug, y)
-        outputs[3].augmented_trajectory = _recursive_ml_forecast(xgb_a, X_aug[-1], horizon_days, lag_days)
+        outputs[3].augmented_trajectory = _recursive_ml_forecast(xgb_a, current_aug, horizon_days, lag_days)
     except Exception:
         fallback = [float(y[-1])] * horizon_days
         outputs[3].baseline_trajectory = fallback

@@ -42,6 +42,10 @@ class TextFeatureBatch:
     reddit_doc_count: int = 0
     news_doc_count: int = 0
     sec_doc_count: int = 0
+    sec_10k_count_30d: int = 0
+    sec_10q_count_30d: int = 0
+    sec_8k_count_30d: int = 0
+    sec_days_since_latest: float | None = None
     # Source diversity
     source_diversity: float | None = None
     # News-specific
@@ -64,6 +68,10 @@ class TextFeatureBatch:
             "text_reddit_doc_count": self.reddit_doc_count,
             "text_news_doc_count": self.news_doc_count,
             "text_sec_doc_count": self.sec_doc_count,
+            "text_sec_10k_count_30d": self.sec_10k_count_30d,
+            "text_sec_10q_count_30d": self.sec_10q_count_30d,
+            "text_sec_8k_count_30d": self.sec_8k_count_30d,
+            "text_sec_days_since_latest": self.sec_days_since_latest,
             "text_source_diversity": self.source_diversity,
             "text_news_volume_per_day": self.news_volume_per_day,
             "text_publisher_diversity": self.publisher_diversity,
@@ -135,7 +143,7 @@ def compute_text_features(
         for article in news_articles:
             unified.append((article.title, article.published_at, "news"))
 
-    # SEC filings
+    # SEC filings: metadata is available, but body text is not downloaded.
     if filing_records:
         for filing in filing_records:
             # Use risk factors or MDA excerpt as text source
@@ -149,6 +157,8 @@ def compute_text_features(
         ticker = reddit_posts[0].ticker_mentions[0]
     elif news_articles:
         ticker = news_articles[0].ticker
+    elif filing_records:
+        ticker = filing_records[0].ticker
 
     batch = TextFeatureBatch(ticker=ticker, effective_date=effective_date)
     missingness = {}
@@ -168,6 +178,24 @@ def compute_text_features(
     cutoff = datetime.fromisoformat(f"{effective_date}T23:59:59+00:00")
     cutoff_7d = cutoff - timedelta(days=7)
     cutoff_30d = cutoff - timedelta(days=30)
+
+    if filing_records:
+        eligible = []
+        for filing in filing_records:
+            try:
+                filed = datetime.fromisoformat(filing.filed_date).replace(tzinfo=timezone.utc)
+            except (ValueError, TypeError):
+                continue
+            if filed <= cutoff:
+                eligible.append((filing, filed))
+        recent = [filing for filing, filed in eligible if filed >= cutoff_30d]
+        batch.sec_10k_count_30d = sum(f.filing_type == "10-K" for f in recent)
+        batch.sec_10q_count_30d = sum(f.filing_type == "10-Q" for f in recent)
+        batch.sec_8k_count_30d = sum(f.filing_type == "8-K" for f in recent)
+        if eligible:
+            batch.sec_days_since_latest = round(
+                (cutoff - max(filed for _, filed in eligible)).total_seconds() / 86400, 2
+            )
 
     scored_docs: list[tuple[float, float, str]] = []  # (score, days_since, source)
     docs_7d = []

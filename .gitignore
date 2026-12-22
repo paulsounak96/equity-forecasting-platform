@@ -2,6 +2,11 @@ __pycache__/
 *.pyc
 .pytest_cache/
 .venv/
+.uv-cache/
+.go-cache/
+services/go-scraper/.go-cache/
+AGENTS.md
+RESEARCH_PLAN.local.md
 venv/
 data/
 !.gitkeep

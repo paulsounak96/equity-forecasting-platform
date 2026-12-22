@@ -6,15 +6,14 @@ Collects: post titles, body text, upvotes, comment counts, awards.
 Access: praw library, Reddit API credentials (free tier: 60 req/min).
 No CAPTCHA, no anti-bot risk.
 
-If PRAW is unavailable or credentials are missing, falls back to synthetic data.
+Without API credentials or on fetch failure, returns no posts.
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -63,8 +62,7 @@ def fetch_reddit_signals(
 ) -> tuple[list[RedditPost], RedditIngestionResult]:
     """Fetch Reddit posts mentioning a ticker/company.
 
-    Tries PRAW first; on failure (no credentials, import error),
-    falls back to synthetic data for demonstration.
+    Uses PRAW when credentials are available.
     Never crashes — returns empty result on failure.
     """
     if cache_dir is None:
@@ -79,7 +77,7 @@ def fetch_reddit_signals(
         try:
             cached = json.loads(cache_file.read_text(encoding="utf-8"))
             cached_at = datetime.fromisoformat(cached["fetched_at"])
-            if (now - cached_at).total_seconds() < 1800:
+            if cached.get("source") == "reddit_praw" and (now - cached_at).total_seconds() < 1800:
                 posts = [RedditPost(**p) for p in cached["posts"]]
                 return posts, RedditIngestionResult(
                     source="reddit_cache",
@@ -96,17 +94,14 @@ def fetch_reddit_signals(
 
     # Try real PRAW fetch
     posts = _try_praw_fetch(ticker, company_name, lookback_days)
-    if posts is None:
-        # Fallback to synthetic
-        posts = _generate_synthetic_posts(ticker, company_name, lookback_days, now)
-        source = "reddit_synthetic"
-    else:
-        source = "reddit_praw"
+    source = "reddit_praw" if posts is not None else "reddit_unavailable"
+    posts = posts or []
 
     # Cache result
     if posts:
         payload = {
             "fetched_at": now.isoformat(),
+            "source": source,
             "ticker": ticker.upper(),
             "subreddits": SUBREDDITS,
             "posts": [asdict(p) for p in posts],
@@ -125,6 +120,7 @@ def fetch_reddit_signals(
         coverage_start=posts[0].created_utc if posts else None,
         coverage_end=posts[-1].created_utc if posts else None,
         staleness_seconds=0,
+        error="reddit_unavailable" if not posts else None,
     )
 
 
@@ -186,77 +182,3 @@ def _try_praw_fetch(
     except Exception as e:
         logger.warning(f"PRAW fetch failed: {e}")
         return None
-
-
-def _generate_synthetic_posts(
-    ticker: str,
-    company_name: str,
-    lookback_days: int,
-    now: datetime,
-) -> list[RedditPost]:
-    """Generate synthetic Reddit posts for demonstration."""
-    import numpy as np
-
-    seed = int(hashlib.md5(f"reddit_{ticker}".encode()).hexdigest()[:8], 16)
-    rng = np.random.default_rng(seed)
-
-    company = company_name or ticker
-    templates_bullish = [
-        f"${ticker} looking strong today, breakout incoming?",
-        f"Just loaded up on {company} calls. Earnings gonna be 🔥",
-        f"Anyone else bullish on ${ticker}? Fundamentals are solid",
-        f"{company} new product launch is going to be huge",
-        f"${ticker} dip buyers rewarded again. Easy money",
-    ]
-    templates_bearish = [
-        f"${ticker} is way overvalued at these levels",
-        f"Puts on {company}. Competition is eating their lunch",
-        f"Why is everyone ignoring ${ticker} red flags?",
-        f"{company} guidance was weak. Selling my position",
-        f"${ticker} short interest is climbing for a reason",
-    ]
-    templates_neutral = [
-        f"What's everyone's price target for ${ticker}?",
-        f"{company} earnings next week. What are your plays?",
-        f"${ticker} DD - looking at the balance sheet",
-        f"Thoughts on {company} vs competitors?",
-        f"Daily reminder to not FOMO into ${ticker}",
-    ]
-
-    n_posts = int(rng.integers(20, 60))
-    posts = []
-
-    for i in range(n_posts):
-        days_ago = int(rng.integers(0, lookback_days))
-        created = (now - timedelta(days=days_ago, hours=int(rng.integers(0, 24)))).isoformat()
-
-        roll = rng.random()
-        if roll < 0.4:
-            title = rng.choice(templates_bullish)
-            sub = rng.choice(["wallstreetbets", "stocks"])
-            score = int(rng.integers(50, 2000))
-        elif roll < 0.7:
-            title = rng.choice(templates_neutral)
-            sub = rng.choice(["stocks", "investing"])
-            score = int(rng.integers(10, 500))
-        else:
-            title = rng.choice(templates_bearish)
-            sub = rng.choice(["wallstreetbets", "stocks", "options"])
-            score = int(rng.integers(20, 1000))
-
-        post_id = hashlib.md5(f"{ticker}_{i}_{title}".encode()).hexdigest()[:10]
-        posts.append(RedditPost(
-            post_id=post_id,
-            subreddit=sub,
-            title=title,
-            body=None,
-            score=score,
-            upvote_ratio=float(rng.uniform(0.5, 0.98)),
-            num_comments=int(rng.integers(5, 500)),
-            awards_count=int(rng.integers(0, 10)),
-            created_utc=created,
-            ticker_mentions=[ticker],
-        ))
-
-    posts.sort(key=lambda p: p.created_utc)
-    return posts
