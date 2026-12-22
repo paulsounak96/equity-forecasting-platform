@@ -1,8 +1,4 @@
-"""API layer — RESTful endpoints for the forecasting platform.
-
-Exposes the same capabilities as the UI programmatically.
-All endpoints return structured JSON with metadata.
-"""
+"""HTTP access to market forecasts and current source coverage."""
 from __future__ import annotations
 
 import uuid
@@ -80,7 +76,7 @@ def get_supported_tickers() -> dict:
 
 @app.post("/forecast", response_model=ForecastResponse)
 def run_forecast(request: ForecastRequest) -> ForecastResponse:
-    """Run full forecast pipeline for a ticker."""
+    """Return a market-only direction estimate alongside source availability."""
     from agents.tools.mcp_tools import (
         run_baseline_forecast,
         get_signal_coverage,
@@ -94,12 +90,10 @@ def run_forecast(request: ForecastRequest) -> ForecastResponse:
 
     run_id = str(uuid.uuid4())[:8]
 
-    # Run baseline
     baseline = run_baseline_forecast(ticker)
     if not baseline["success"]:
         raise HTTPException(status_code=503, detail=f"Baseline forecast failed: {baseline.get('error')}")
 
-    # Coverage check
     coverage = get_signal_coverage(ticker)
 
     return ForecastResponse(
@@ -112,14 +106,14 @@ def run_forecast(request: ForecastRequest) -> ForecastResponse:
         augmented_probability_up=None,
         prediction_delta=None,
         source_coverage=coverage["overall_coverage"],
-        degraded_mode=True,
-        degraded_reasons=["live_augmented_model_not_validated"],
+        degraded_mode=False,
+        degraded_reasons=[],
     )
 
 
 @app.get("/coverage/{ticker}", response_model=CoverageResponse)
 def get_coverage(ticker: str) -> CoverageResponse:
-    """Get signal coverage report for a ticker."""
+    """Report which current data sources returned observations."""
     from agents.tools.mcp_tools import get_signal_coverage
 
     coverage = get_signal_coverage(ticker.upper())
@@ -139,14 +133,7 @@ def get_coverage(ticker: str) -> CoverageResponse:
 
 @app.get("/forecast/value/{ticker}", response_model=ValueForecastResponse)
 def run_value_forecast(ticker: str, horizon_days: int = Query(1, ge=1, le=30)) -> ValueForecastResponse:
-    """Run next-day/short-horizon stock value forecasting using multiple models.
-
-    Models included:
-    - ARIMA
-    - Random Forest
-    - XGBoost
-    - Exponential Smoothing
-    """
+    """Return market-only adjusted-close paths and holdout diagnostics."""
     from ingestion.market import fetch_market_data
     from models.forecasting import compare_value_forecasts
     from pipelines.signals.resolver import resolve_ticker

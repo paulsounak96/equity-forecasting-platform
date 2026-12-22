@@ -1,4 +1,4 @@
-"""Tests for the feature engineering layer — contract tests per Section 28."""
+"""Feature calculations and the metadata returned with each batch."""
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -16,10 +16,8 @@ from ingestion.news import NewsArticle
 from ingestion.fundamentals import FundamentalSnapshot
 
 
-# Feature Metadata Contract Tests
-
 class TestFeatureMetadataContract:
-    """Every feature batch MUST include metadata (Section 9)."""
+    """Every feature batch reports support and missingness."""
 
     def test_market_batch_has_metadata(self):
         snapshots = _make_market_snapshots(30)

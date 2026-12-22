@@ -1,10 +1,4 @@
-"""Finviz fundamentals ingestion — P/E, EPS, analyst targets, insider data, charts.
-
-Source: finviz.com (free tier).
-Access: finvizfinance library. Availability depends on site access.
-
-If Finviz is unavailable, fields remain missing.
-"""
+"""Current Finviz fundamentals via finvizfinance."""
 from __future__ import annotations
 
 import json
@@ -22,25 +16,19 @@ class FundamentalSnapshot:
     """One live fundamental snapshot for a ticker."""
     ticker: str
     fetched_at: str  # ISO datetime
-    # Valuation
     pe_ratio: float | None = None
     forward_pe: float | None = None
     peg_ratio: float | None = None
-    # Earnings
     eps_ttm: float | None = None
     eps_next_year: float | None = None
-    # Analyst
     target_price: float | None = None
     analyst_recommendation: float | None = None  # 1.0 (strong buy) to 5.0 (sell)
-    # Ownership
     insider_ownership_pct: float | None = None
     institutional_ownership_pct: float | None = None
     short_float_pct: float | None = None
-    # Price context
     price_current: float | None = None
     week_52_high: float | None = None
     week_52_low: float | None = None
-    # Chart image URL
     chart_url: str | None = None
 
 
@@ -63,11 +51,7 @@ def fetch_fundamentals(
     ticker: str,
     cache_dir: Path | None = None,
 ) -> tuple[FundamentalSnapshot, FundamentalsIngestionResult]:
-    """Fetch fundamental data from Finviz for a ticker.
-
-    Uses finvizfinance when available.
-    Never crashes.
-    """
+    """Fetch one snapshot; unavailable fields stay empty."""
     if cache_dir is None:
         cache_dir = Path("data/raw/fundamentals")
     cache_dir.mkdir(parents=True, exist_ok=True)
@@ -75,7 +59,6 @@ def fetch_fundamentals(
     now = datetime.now(timezone.utc)
     cache_file = cache_dir / f"{ticker.upper()}_fundamentals.json"
 
-    # Check cache (valid for 4 hours — fundamentals don't change often)
     if cache_file.exists():
         try:
             cached = json.loads(cache_file.read_text(encoding="utf-8"))
@@ -98,12 +81,10 @@ def fetch_fundamentals(
         except (json.JSONDecodeError, KeyError, TypeError, ValueError):
             pass
 
-    # Try real Finviz fetch
     snapshot = _try_finviz_fetch(ticker, now)
     source = "finviz" if snapshot is not None else "finviz_unavailable"
     snapshot = snapshot or FundamentalSnapshot(ticker=ticker.upper(), fetched_at=now.isoformat())
 
-    # Cache
     payload = {
         "fetched_at": now.isoformat(),
         "source": source,

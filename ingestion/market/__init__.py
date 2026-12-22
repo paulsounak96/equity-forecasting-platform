@@ -88,7 +88,6 @@ def fetch_market_data(
     now = datetime.now(timezone.utc)
     start_date = now - timedelta(days=lookback_days)
 
-    # Try cache first (use if < 4 hours old)
     if cache_file.exists():
         try:
             cached = json.loads(cache_file.read_text(encoding="utf-8"))
@@ -115,7 +114,6 @@ def fetch_market_data(
         except (json.JSONDecodeError, KeyError, TypeError, ValueError, AttributeError):
             pass  # Cache corrupt, re-fetch
 
-    # Fetch from yfinance
     try:
         import yfinance as yf
         _YFINANCE_CACHE.mkdir(parents=True, exist_ok=True)
@@ -170,7 +168,6 @@ def fetch_market_data(
                 staleness_seconds=0, error="no_valid_price_rows",
             )
 
-        # Cache result
         cache_payload = {
             "fetched_at": now.isoformat(),
             "ticker": ticker.upper(),

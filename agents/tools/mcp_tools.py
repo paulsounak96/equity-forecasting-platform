@@ -1,28 +1,11 @@
-"""MCP Tool Layer — structured tool interface for the analyst agent.
+"""Source summaries and the live market-only direction estimate.
 
-Section 21: Each capability is exposed as a tool.
-All tools:
-- Return structured outputs
-- Include metadata
-- Never raise raw exceptions
-
-Tools:
-- get_market_features
-- get_reddit_signals
-- get_news_signals
-- get_fundamental_signals
-- get_filing_signals
-- get_signal_coverage
-- run_baseline_forecast
-- run_augmented_forecast
+The API calls these helpers directly; this module does not register an MCP server.
 """
 from __future__ import annotations
 
 import logging
-import uuid
 from datetime import datetime, timezone
-from pathlib import Path
-from typing import Any
 
 import numpy as np
 
@@ -30,11 +13,7 @@ logger = logging.getLogger(__name__)
 
 
 def get_market_features(ticker: str) -> dict:
-    """Tool: Retrieve market features for a ticker.
-
-    Returns structured dict with features + metadata.
-    Never raises — returns error in output.
-    """
+    """Return market features and their coverage metadata."""
     try:
         from ingestion.market import fetch_market_data
         from features.market_features import compute_market_features as compute_mkt
@@ -69,7 +48,7 @@ def get_market_features(ticker: str) -> dict:
 
 
 def get_reddit_signals(ticker: str, company_name: str = "") -> dict:
-    """Tool: Retrieve Reddit social signals for a ticker."""
+    """Return current Reddit signals, if the source is available."""
     try:
         from ingestion.reddit import fetch_reddit_signals
         from features.social_features import compute_social_features
@@ -105,7 +84,7 @@ def get_reddit_signals(ticker: str, company_name: str = "") -> dict:
 
 
 def get_news_signals(ticker: str) -> dict:
-    """Tool: Retrieve Yahoo Finance news signals for a ticker."""
+    """Return current Yahoo Finance news signals."""
     try:
         from ingestion.news import fetch_news_signals
         from features.text_features import compute_text_features
@@ -143,7 +122,7 @@ def get_news_signals(ticker: str) -> dict:
 
 
 def get_fundamental_signals(ticker: str) -> dict:
-    """Tool: Retrieve Finviz fundamental signals for a ticker."""
+    """Return current Finviz fundamentals."""
     try:
         from ingestion.fundamentals import fetch_fundamentals
         from features.fundamental_features import compute_fundamental_features
@@ -178,7 +157,7 @@ def get_fundamental_signals(ticker: str) -> dict:
 
 
 def get_filing_signals(ticker: str) -> dict:
-    """Tool: Retrieve SEC EDGAR filing signals for a ticker."""
+    """Return recent SEC submission metadata."""
     try:
         from ingestion.filings import fetch_filings
         from features.text_features import compute_text_features
@@ -216,7 +195,7 @@ def get_filing_signals(ticker: str) -> dict:
 
 
 def get_text_signals(ticker: str, company_name: str = "") -> dict:
-    """Tool: Combined text signals from all sources (Reddit + News + SEC).
+    """Combine current text signals from Reddit, news, and SEC.
 
     Live descriptive summary; not an input to the historical SEC backtest.
     """
@@ -255,10 +234,7 @@ def get_text_signals(ticker: str, company_name: str = "") -> dict:
 
 
 def get_signal_coverage(ticker: str) -> dict:
-    """Tool: Assess overall signal coverage for a ticker.
-
-    Returns which data sources are available and overall coverage score.
-    """
+    """Report source availability for a ticker."""
     try:
         from pipelines.signals.resolver import resolve_ticker
 
@@ -280,28 +256,24 @@ def get_signal_coverage(ticker: str) -> dict:
             "reliability": market_result.get("metadata", {}).get("source_reliability", 0),
         }
 
-        # Reddit
         reddit_result = get_reddit_signals(ticker, resolved.company)
         sources["reddit"] = {
             "available": reddit_result["success"],
             "reliability": reddit_result.get("metadata", {}).get("source_reliability", 0),
         }
 
-        # News
         news_result = get_news_signals(ticker)
         sources["news"] = {
             "available": news_result["success"],
             "reliability": news_result.get("metadata", {}).get("source_reliability", 0),
         }
 
-        # Fundamentals
         fund_result = get_fundamental_signals(ticker)
         sources["fundamentals"] = {
             "available": fund_result["success"],
             "reliability": fund_result.get("metadata", {}).get("source_reliability", 0),
         }
 
-        # Filings
         filing_result = get_filing_signals(ticker)
         sources["filings"] = {
             "available": filing_result["success"],
@@ -319,14 +291,17 @@ def get_signal_coverage(ticker: str) -> dict:
         }
     except Exception as e:
         logger.error(f"get_signal_coverage failed: {e}")
-        return {"ticker": ticker, "overall_coverage": 0.0, "sources_available": 0, "error": str(e)}
+        return {
+            "ticker": ticker,
+            "overall_coverage": 0.0,
+            "sources_available": 0,
+            "source_details": {},
+            "error": str(e),
+        }
 
 
 def run_baseline_forecast(ticker: str, snapshots: list | None = None) -> dict:
-    """Tool: Run baseline (market-only) forecast.
-
-    Returns prediction direction and probability.
-    """
+    """Fit the live market-only direction model."""
     try:
         from ingestion.market import fetch_market_data
         if snapshots is None:
@@ -340,7 +315,6 @@ def run_baseline_forecast(ticker: str, snapshots: list | None = None) -> dict:
                 "error": "insufficient_market_history",
             }
 
-        # Build feature matrix from historical data
         closes = np.array([s.adj_close for s in snapshots])
         returns = np.diff(np.log(closes + 1e-10))
 
@@ -351,7 +325,6 @@ def run_baseline_forecast(ticker: str, snapshots: list | None = None) -> dict:
                 "error": "insufficient_returns",
             }
 
-        # Build rolling features and target
         X_rows, y_rows = _build_rolling_dataset(returns, window=5)
         if len(X_rows) < 30:
             return {
@@ -388,14 +361,6 @@ def run_baseline_forecast(ticker: str, snapshots: list | None = None) -> dict:
     except Exception as e:
         logger.error(f"run_baseline_forecast failed: {e}")
         return {"success": False, "ticker": ticker, "direction": "uncertain", "probability_up": 0.5, "error": str(e)}
-
-
-def run_augmented_forecast(ticker: str) -> dict:
-    """No live augmented model is deployed from the historical SEC pilot."""
-    return {
-        "success": False, "ticker": ticker, "direction": "uncertain",
-        "probability_up": 0.5, "error": "live_augmented_model_not_validated",
-    }
 
 
 def _build_rolling_dataset(

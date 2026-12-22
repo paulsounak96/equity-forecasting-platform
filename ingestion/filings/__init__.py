@@ -1,11 +1,4 @@
-"""SEC EDGAR filing metadata ingestion — 10-K, 10-Q, and 8-K.
-
-Source: SEC EDGAR (sec.gov), public data.
-Access: Free API, no auth (just User-Agent header required).
-Requests identify the caller and should follow SEC access guidance.
-
-On SEC fetch failure, returns no filings.
-"""
+"""Recent 10-K, 10-Q, and 8-K submission metadata from SEC EDGAR."""
 from __future__ import annotations
 
 import hashlib
@@ -18,7 +11,7 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-# CIK lookup for common tickers (subset — would be a larger registry in prod)
+# Limited to the tickers offered by the UI.
 _TICKER_TO_CIK = {
     "AAPL": "0000320193",
     "MSFT": "0000789019",
@@ -69,11 +62,7 @@ def fetch_filings(
     lookback_days: int = 365,
     cache_dir: Path | None = None,
 ) -> tuple[list[FilingRecord], FilingsIngestionResult]:
-    """Fetch recent SEC filings for a ticker.
-
-    Uses the EDGAR submissions API.
-    Never crashes.
-    """
+    """Fetch submissions metadata; source failures leave the result unavailable."""
     if lookback_days < 1:
         raise ValueError("lookback_days must be positive")
     if cache_dir is None:
@@ -83,7 +72,6 @@ def fetch_filings(
     now = datetime.now(timezone.utc)
     cache_file = cache_dir / f"{ticker.upper()}_filings.json"
 
-    # Check cache (valid for 24 hours — filings change infrequently)
     if cache_file.exists():
         try:
             cached = json.loads(cache_file.read_text(encoding="utf-8"))
@@ -106,7 +94,6 @@ def fetch_filings(
         except (json.JSONDecodeError, KeyError, TypeError, ValueError):
             pass
 
-    # Try real EDGAR fetch
     cik = _TICKER_TO_CIK.get(ticker.upper())
     filings = None
     if cik:
@@ -115,7 +102,6 @@ def fetch_filings(
     source = "sec_edgar" if filings is not None else "filings_unavailable"
     filings = filings or []
 
-    # Cache
     if filings:
         payload = {
             "fetched_at": now.isoformat(),

@@ -1,12 +1,4 @@
-"""Reddit social signals ingestion via PRAW (official API).
-
-Subreddits: r/stocks, r/wallstreetbets, r/investing, r/options
-Collects: post titles, body text, upvotes, comment counts, awards.
-
-Access: PRAW with Reddit API credentials. Availability depends on API access.
-
-Without API credentials or on fetch failure, returns no posts.
-"""
+"""Recent Reddit posts from four finance subreddits via PRAW."""
 from __future__ import annotations
 
 import json
@@ -23,7 +15,7 @@ SUBREDDITS = ["stocks", "wallstreetbets", "investing", "options"]
 
 @dataclass
 class RedditPost:
-    """One Reddit post or comment."""
+    """One matching Reddit post."""
     post_id: str
     subreddit: str
     title: str
@@ -60,11 +52,7 @@ def fetch_reddit_signals(
     lookback_days: int = 14,
     cache_dir: Path | None = None,
 ) -> tuple[list[RedditPost], RedditIngestionResult]:
-    """Fetch Reddit posts mentioning a ticker/company.
-
-    Uses PRAW when credentials are available.
-    Never crashes — returns empty result on failure.
-    """
+    """Fetch matching posts, returning an unavailable result on source failure."""
     if lookback_days < 1:
         raise ValueError("lookback_days must be positive")
     if cache_dir is None:
@@ -74,7 +62,6 @@ def fetch_reddit_signals(
     now = datetime.now(timezone.utc)
     cache_file = cache_dir / f"{ticker.upper()}_reddit.json"
 
-    # Check cache (valid for 30 minutes)
     if cache_file.exists():
         try:
             cached = json.loads(cache_file.read_text(encoding="utf-8"))
@@ -98,12 +85,10 @@ def fetch_reddit_signals(
         except (json.JSONDecodeError, KeyError, TypeError, ValueError):
             pass
 
-    # Try real PRAW fetch
     posts = _try_praw_fetch(ticker, company_name, lookback_days)
     source = "reddit_praw" if posts is not None else "reddit_unavailable"
     posts = posts or []
 
-    # Cache result
     if posts:
         payload = {
             "fetched_at": now.isoformat(),

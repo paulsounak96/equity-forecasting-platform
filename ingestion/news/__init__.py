@@ -56,7 +56,6 @@ def fetch_news_signals(
     now = datetime.now(timezone.utc)
     cache_file = cache_dir / f"{ticker.upper()}_news.json"
 
-    # Check cache (valid for 1 hour)
     if cache_file.exists():
         try:
             cached = json.loads(cache_file.read_text(encoding="utf-8"))
@@ -78,11 +77,9 @@ def fetch_news_signals(
         except (json.JSONDecodeError, KeyError, TypeError, ValueError):
             pass
 
-    # Fetch from yfinance
     articles = _fetch_yfinance_news(ticker)
     source = "yfinance_news" if articles else "news_empty"
 
-    # Cache
     if articles:
         payload = {
             "schema_version": 2,

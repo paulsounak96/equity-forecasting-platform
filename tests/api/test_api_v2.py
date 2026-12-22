@@ -33,6 +33,14 @@ class TestTickersEndpoint:
 
 
 class TestCoverageEndpoint:
+    def test_coverage_keeps_its_shape_when_resolution_fails(self, client):
+        with patch("pipelines.signals.resolver.resolve_ticker", side_effect=RuntimeError("lookup failed")):
+            resp = client.get("/coverage/AAPL")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["sources_active"] == 0
+        assert not data["market_available"]
+
     def test_coverage_supported_ticker(self, client):
         coverage = {"overall_coverage": 0.4, "sources_available": 2,
                     "source_details": {"market": {"available": True}, "news": {"available": True}}}
@@ -72,7 +80,8 @@ class TestDirectionForecastEndpoint:
         assert data["effective_date"] == "2026-06-30"
         assert data["source_coverage"] == 0.5
         assert data["augmented_probability_up"] is None
-        assert data["degraded_reasons"] == ["live_augmented_model_not_validated"]
+        assert data["degraded_mode"] is False
+        assert data["degraded_reasons"] == []
 
 
 class TestValueForecastEndpoint:

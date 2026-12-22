@@ -1,11 +1,7 @@
-"""Model evaluation protocol — rolling time splits, no shuffles, baseline vs augmented.
+"""Legacy rolling-split benchmark for already aligned feature matrices.
 
-Section 17:
-- Rolling time splits
-- No random shuffles
-- Baseline vs augmented comparison
-
-Metrics: AUC, F1, Brier score, stability across windows.
+The dated SEC panel experiment lives in paired_backtest.py. Callers of this
+module are responsible for assembling features at the right information time.
 """
 from __future__ import annotations
 
@@ -41,21 +37,16 @@ class ModelMetrics:
 class EvaluationResult:
     """Full evaluation result: baseline vs augmented comparison."""
     ticker: str = ""
-    # Baseline metrics (averaged across splits)
     baseline_logistic: ModelMetrics = field(default_factory=ModelMetrics)
     baseline_tree: ModelMetrics = field(default_factory=ModelMetrics)
     baseline_mean: ModelMetrics = field(default_factory=ModelMetrics)
-    # Augmented metrics
     augmented_logistic: ModelMetrics = field(default_factory=ModelMetrics)
     augmented_tree: ModelMetrics = field(default_factory=ModelMetrics)
-    # Deltas (augmented - baseline)
     delta_auc_logistic: float | None = None
     delta_auc_tree: float | None = None
     delta_f1_logistic: float | None = None
-    # Stability
     auc_std_baseline: float | None = None
     auc_std_augmented: float | None = None
-    # Meta
     n_splits: int = 0
     n_total_samples: int = 0
     degraded: bool = False
@@ -77,17 +68,14 @@ def compute_metrics(
     fp = np.sum((y_true == 0) & (y_pred == 1))
     fn = np.sum((y_true == 1) & (y_pred == 0))
 
-    # Balanced accuracy
     tpr = tp / (tp + fn) if (tp + fn) > 0 else 0.0
     tnr = tn / (tn + fp) if (tn + fp) > 0 else 0.0
     balanced_acc = (tpr + tnr) / 2.0
 
-    # F1
     precision = tp / (tp + fp) if (tp + fp) > 0 else 0.0
     recall = tpr
     f1 = 2 * precision * recall / (precision + recall) if (precision + recall) > 0 else 0.0
 
-    # Brier score
     brier = None
     if y_prob is not None:
         brier = float(np.mean((y_prob - y_true) ** 2))
@@ -176,26 +164,21 @@ def evaluate_models(
         preds_mean = (probs_mean >= 0.5).astype(float)
         baseline_mean_metrics.append(compute_metrics(y_test, preds_mean, probs_mean))
 
-        # Normalize
         X_mkt_train_n, X_mkt_test_n = normalize_features(X_mkt_train, X_mkt_test)
         X_aug_train_n, X_aug_test_n = normalize_features(X_aug_train, X_aug_test)
 
-        # Baseline logistic
         w_base = train_logistic_regression(X_mkt_train_n, y_train)
         preds_b, probs_b = predict_logistic_regression(X_mkt_test_n, w_base)
         baseline_log_metrics.append(compute_metrics(y_test, preds_b, probs_b))
 
-        # Baseline tree
         tree_base = train_decision_tree(X_mkt_train_n, y_train)
         preds_bt, probs_bt = predict_decision_tree(X_mkt_test_n, tree_base)
         baseline_tree_metrics.append(compute_metrics(y_test, preds_bt, probs_bt))
 
-        # Augmented logistic
         w_aug = train_augmented_logistic(X_aug_train_n, y_train)
         preds_a, probs_a = predict_logistic_regression(X_aug_test_n, w_aug)
         augmented_log_metrics.append(compute_metrics(y_test, preds_a, probs_a))
 
-        # Augmented tree
         tree_aug = train_augmented_tree(X_aug_train_n, y_train)
         preds_at, probs_at = predict_decision_tree(X_aug_test_n, tree_aug)
         augmented_tree_metrics.append(compute_metrics(y_test, preds_at, probs_at))
@@ -213,7 +196,6 @@ def evaluate_models(
 
     result.baseline_mean = _average_metrics(baseline_mean_metrics)
 
-    # Deltas
     if result.baseline_logistic.auc is not None and result.augmented_logistic.auc is not None:
         result.delta_auc_logistic = round(result.augmented_logistic.auc - result.baseline_logistic.auc, 4)
     if result.baseline_tree.auc is not None and result.augmented_tree.auc is not None:
@@ -221,7 +203,6 @@ def evaluate_models(
     if result.baseline_logistic.f1 is not None and result.augmented_logistic.f1 is not None:
         result.delta_f1_logistic = round(result.augmented_logistic.f1 - result.baseline_logistic.f1, 4)
 
-    # Stability (std of AUC across splits)
     base_aucs = [m.auc for m in baseline_log_metrics if m.auc is not None]
     aug_aucs = [m.auc for m in augmented_log_metrics if m.auc is not None]
     if base_aucs:

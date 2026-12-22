@@ -1,9 +1,13 @@
-"""Streamlit entry point for the current equity research snapshot."""
+"""Streamlit view of market forecasts and current source observations."""
 from __future__ import annotations
+
+from datetime import date, timedelta
 
 import pandas as pd
 import streamlit as st
 
+from models.forecasting.train_forecast import ModelForecastOutput
+from pipelines.historical_panel import nyse_schedule
 from pipelines.research_snapshot import ResearchSnapshot, build_research_snapshot
 from pipelines.signals.resolver import supported_tickers
 
@@ -25,9 +29,9 @@ def show_sources(snapshot: ResearchSnapshot) -> None:
     available = sum(source.status == "available" for source in snapshot.sources)
     st.metric("Sources with observations", f"{available} / {len(snapshot.sources)}")
 
-    for left, right in (snapshot.sources[:2], snapshot.sources[2:]):
+    for start in range(0, len(snapshot.sources), 2):
         cols = st.columns(2)
-        for col, source in zip(cols, (left, right)):
+        for col, source in zip(cols, snapshot.sources[start:start + 2]):
             with col, st.container(border=True):
                 st.markdown(f"**{source.name}** · {source.status}")
                 st.metric(source.unit.capitalize(), source.count if source.status == "available" else "—")
@@ -46,12 +50,104 @@ def show_sources(snapshot: ResearchSnapshot) -> None:
                     st.caption("Recent filings only; this panel is not a complete historical archive.")
 
 
+def price_chart_data(
+    snapshot: ResearchSnapshot, models: list[ModelForecastOutput]
+) -> pd.DataFrame:
+    """Put projections on the same session clock as the observed closes."""
+    history = snapshot.market[-40:]
+    last_date = date.fromisoformat(history[-1].date)
+    rows = [{"Session": row.date, "Observed": row.adj_close} for row in history]
+
+    horizon = 0
+    if models:
+        horizon = len(models[0].baseline_trajectory)
+        schedule = nyse_schedule(last_date + timedelta(days=1),
+                                 last_date + timedelta(days=2 * horizon + 14))
+        future_dates = [session.date().isoformat() for session in schedule.index[:horizon]]
+        if len(future_dates) != horizon:
+            raise ValueError("Exchange calendar did not cover the forecast horizon")
+        rows.extend({"Session": day, "Observed": None} for day in future_dates)
+
+    chart = pd.DataFrame(rows)
+    for model in models:
+        if len(model.baseline_trajectory) != horizon:
+            raise ValueError(f"Incomplete forecast path for {model.model_name}")
+        chart[model.model_name] = ([None] * (len(history) - 1)
+                                   + [history[-1].adj_close]
+                                   + model.baseline_trajectory)
+    return chart
+
+
+def show_price_chart(snapshot: ResearchSnapshot, models: list[ModelForecastOutput]) -> None:
+    st.subheader("Adjusted closes and seven-session projections" if models else "Adjusted closes")
+    chart = price_chart_data(snapshot, models)
+    last_observed = snapshot.market[-1].date
+    observed = {
+        "name": "Observed",
+        "type": "line",
+        "encode": {"x": "Session", "y": "Observed"},
+        "showSymbol": False,
+    }
+    if models:
+        first_future = chart.iloc[-len(models[0].baseline_trajectory)]["Session"]
+        observed["markLine"] = {
+            "symbol": "none",
+            "data": [{"name": "Last observed close", "xAxis": last_observed}],
+        }
+        observed["markArea"] = {
+            "label": {"position": "top"},
+            "data": [[{"name": "Projection", "xAxis": first_future},
+                      {"xAxis": chart.iloc[-1]["Session"]}]],
+        }
+    series = [observed] + [
+        {
+            "name": model.model_name,
+            "type": "line",
+            "encode": {"x": "Session", "y": model.model_name},
+            "connectNulls": False,
+            "showSymbol": True,
+            "lineStyle": {"type": "dashed"},
+        }
+        for model in models
+    ]
+    st.echarts_chart(
+        {
+            "dataset": {"source": chart},
+            "legend": {"top": 0},
+            "tooltip": {"trigger": "axis", "valueFormatter": "dollar"},
+            "grid": {"top": 55, "bottom": 35, "left": 65, "right": 20},
+            "xAxis": {"type": "category", "name": "Trading session"},
+            "yAxis": {"type": "value", "name": "Adjusted close ($)", "scale": True},
+            "series": series,
+        },
+        height=430,
+        alt=(f"Observed adjusted closes through {last_observed}, followed by "
+             f"seven trading-session market-only projections for {snapshot.ticker}"
+             if models else f"Observed adjusted closes through {last_observed} for {snapshot.ticker}"),
+    )
+    if models:
+        st.caption("Solid line: observed closes. Dashed lines: model projections. "
+                   "The shaded area begins with the first unobserved trading session; "
+                   "each path starts at the last observed close.")
+    st.caption(
+        f"Market source: {snapshot.market_ingestion.source} · "
+        f"{len(snapshot.market)} sessions · latest {last_observed} · "
+        f"cache age {snapshot.market_ingestion.staleness_seconds:.0f}s"
+    )
+
+
 def show_forecasts(snapshot: ResearchSnapshot) -> None:
     st.subheader("Market-only forecasts")
     st.caption(
         "Prices use adjusted daily closes. Forecasts are research prototypes, "
         "not calibrated probabilities or trading signals."
     )
+    comparison = snapshot.values
+    models = ([model for model in comparison.models
+               if not model.degraded and model.baseline_trajectory]
+              if comparison is not None else [])
+    show_price_chart(snapshot, models)
+
     direction = snapshot.direction
     if direction.get("success"):
         a, b, c = st.columns(3)
@@ -62,22 +158,13 @@ def show_forecasts(snapshot: ResearchSnapshot) -> None:
     else:
         st.warning(f"Direction forecast unavailable: {direction.get('error', 'unknown error')}")
 
-    comparison = snapshot.values
     if snapshot.value_error:
         st.warning(f"Value forecasts unavailable: {snapshot.value_error}")
     elif comparison is not None:
-        models = [model for model in comparison.models if not model.degraded and model.baseline_trajectory]
         for model in comparison.models:
             if model.degraded:
                 st.warning(f"{model.model_name} unavailable: {model.reason}")
         if models:
-            paths = pd.DataFrame({
-                "Future session": range(1, comparison.horizon_days + 1),
-                **{model.model_name: model.baseline_trajectory for model in models},
-            })
-            st.markdown("**Seven-session adjusted-close projections**")
-            st.line_chart(paths, x="Future session", y=[model.model_name for model in models],
-                          alt="Adjusted-close projections from the available market-only models")
             metrics = pd.DataFrame([
                 {"Model": model.model_name, "Projected session 7": model.baseline_pred,
                  "Holdout MAE": model.baseline_metrics.mae,
@@ -93,18 +180,13 @@ def show_forecasts(snapshot: ResearchSnapshot) -> None:
         else:
             st.warning("No value model produced a valid forecast.")
 
-    st.info(
-        "Live augmented forecasts are unavailable. A separate historical SEC metadata pilot "
-        "found no consistent predictive improvement. Current Reddit, news, and Finviz observations "
-        "cannot be reused as historical training rows."
-    )
-
 
 st.title("Equity research snapshot")
 st.write("Market-only model prototypes alongside recent Reddit, news, Finviz, and SEC observations.")
 
 with st.form("research_request"):
-    ticker = st.selectbox("Ticker", supported_tickers(), index=supported_tickers().index("AAPL"))
+    tickers = supported_tickers()
+    ticker = st.selectbox("Ticker", tickers, index=tickers.index("AAPL"))
     submitted = st.form_submit_button("Run research", type="primary")
 
 if submitted:
@@ -118,16 +200,5 @@ if submitted:
 snapshot = st.session_state.get("research_snapshot")
 if snapshot is not None:
     st.caption(f"{snapshot.company} · {snapshot.ticker} · retrieved {snapshot.fetched_at}")
-    history = pd.DataFrame([
-        {"Session": row.date, "Adjusted close": row.adj_close}
-        for row in snapshot.market[-90:]
-    ])
-    st.line_chart(history, x="Session", y="Adjusted close",
-                  alt="Recent adjusted closing prices for the selected ticker")
-    st.caption(
-        f"Market source: {snapshot.market_ingestion.source} · "
-        f"{len(snapshot.market)} sessions · latest {snapshot.market[-1].date} · "
-        f"cache age {snapshot.market_ingestion.staleness_seconds:.0f}s"
-    )
     show_forecasts(snapshot)
     show_sources(snapshot)

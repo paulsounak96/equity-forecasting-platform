@@ -1,12 +1,4 @@
-"""Baseline models — mandatory reference point for all forecasting.
-
-Section 15: Baselines must be trained first.
-- Historical mean
-- Logistic regression on market features
-- Simple tree-based classifier
-
-Baselines are the reference point. Augmented models must never hide baseline performance.
-"""
+"""Small classifiers used by the live direction model and legacy benchmark."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -16,19 +8,14 @@ import numpy as np
 
 @dataclass
 class BaselinePrediction:
-    """Output from any baseline model."""
     model_name: str
-    predicted_direction: str  # "up" or "down"
+    predicted_direction: str
     probability_up: float
     n_training_samples: int
 
 
 def train_historical_mean(y_train: np.ndarray) -> float:
-    """Historical mean baseline: predict the empirical frequency of 'up'.
-
-    This is the simplest possible model — always predicts the majority class
-    with probability equal to the training frequency.
-    """
+    """Return the training frequency of up sessions."""
     return float(np.mean(y_train))
 
 
@@ -61,7 +48,7 @@ def train_logistic_regression(
         logits = np.clip(X @ weights, -10, 10)
         probs = 1.0 / (1.0 + np.exp(-logits))
         gradient = X.T @ (probs - y_train) / len(y_train)
-        # L2 regularization (don't regularize bias)
+        # Keep the intercept out of the penalty.
         gradient[:-1] += l2_lambda * weights[:-1] / len(y_train)
         weights -= lr * gradient
 
@@ -106,11 +93,9 @@ def _build_tree(
     n_samples = len(y)
     p_up = float(np.mean(y)) if n_samples > 0 else 0.5
 
-    # Stopping conditions
     if depth >= max_depth or n_samples < 2 * min_samples_leaf or len(np.unique(y)) <= 1:
         return {"leaf": True, "p_up": p_up, "n_samples": n_samples}
 
-    # Find best split
     best_gain = -np.inf
     best_feature = 0
     best_threshold = 0.0
@@ -119,7 +104,7 @@ def _build_tree(
 
     for feature_idx in range(X.shape[1]):
         values = X[:, feature_idx]
-        # Try percentile thresholds for efficiency
+        # Three candidate cuts keep this teaching-size tree cheap to fit.
         thresholds = np.percentile(values, [25, 50, 75])
         for threshold in thresholds:
             left_mask = values <= threshold

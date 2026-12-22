@@ -1,7 +1,7 @@
-"""Augmented models — market + alternative data features.
+"""Experimental classifiers for preassembled market and alternative features.
 
-These training helpers require an information-time-aligned historical feature
-panel. The live API does not run them until such a panel exists.
+The live API does not call these helpers. The dated SEC pilot has its own paired
+backtest in models.evaluation.paired_backtest.
 """
 from __future__ import annotations
 

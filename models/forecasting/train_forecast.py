@@ -48,7 +48,7 @@ def _failure_reason(stage: str, exc: Exception) -> str:
 
 
 def _safe_metrics(y_true: np.ndarray, y_pred: np.ndarray) -> ForecastMetrics:
-    """Compute MAE/RMSE/MAPE safely."""
+    """Calculate holdout errors, leaving MAPE unset for all-zero targets."""
     if len(y_true) == 0:
         return ForecastMetrics(n_samples=0)
     err = y_pred - y_true
@@ -63,36 +63,27 @@ def _build_regression_dataset(
     closes: np.ndarray,
     lag_days: int = 5,
 ) -> tuple[np.ndarray, np.ndarray, list[str]]:
-    """Build supervised dataset for next-day close forecasting.
-
-    X uses lagged closes and lagged returns.
-    y is next-day close.
-    """
+    """Pair each close with prices and returns observed before that session."""
     if len(closes) <= lag_days + 1:
         return np.empty((0, 0)), np.empty((0,)), []
 
     log_returns = np.diff(np.log(closes + 1e-10))
 
-    feature_names = []
-    for i in range(1, lag_days + 1):
-        feature_names.append(f"close_lag_{i}")
-    for i in range(1, lag_days + 1):
-        feature_names.append(f"ret_lag_{i}")
+    feature_names = ([f"close_lag_{i}" for i in range(1, lag_days + 1)]
+                     + [f"ret_lag_{i}" for i in range(1, lag_days + 1)])
 
     X_rows: list[list[float]] = []
     y_rows: list[float] = []
 
-    # t indexes target day; features use t-1..t-lag
+    # t is the target session; the latest feature comes from t-1.
     for t in range(lag_days + 1, len(closes)):
         row: list[float] = []
 
-        # Lagged closes
         for i in range(1, lag_days + 1):
             row.append(float(closes[t - i]))
 
-        # Lagged returns
         for i in range(1, lag_days + 1):
-            ret_idx = t - i - 1  # because returns is shifted by 1
+            ret_idx = t - i - 1
             if 0 <= ret_idx < len(log_returns):
                 row.append(float(log_returns[ret_idx]))
             else:
@@ -118,14 +109,10 @@ def _recursive_ml_forecast(
     steps: int,
     lag_days: int = 5,
 ) -> list[float]:
-    """Recursively predict N steps forward with a fitted ML model.
-
-    Shifts lagged close and return features forward at each step.
-    Alt features (beyond 2*lag_days) remain constant.
-    """
+    """Roll predicted closes into the lag window for later sessions."""
     preds: list[float] = []
     current = last_row.copy()
-    n_market = 2 * lag_days  # close_lags + return_lags
+    n_market = 2 * lag_days
 
     for _ in range(steps):
         pred = float(model.predict(current.reshape(1, -1))[0])
@@ -133,13 +120,11 @@ def _recursive_ml_forecast(
             raise ValueError("invalid_recursive_price")
         preds.append(pred)
 
-        # Shift close lags: pred becomes lag_1, old lag_i -> lag_{i+1}
         prev_close = current[0]  # old close_lag_1
         new_close_lags = np.zeros(lag_days)
         new_close_lags[0] = pred
         new_close_lags[1:] = current[: lag_days - 1]
 
-        # Shift return lags: log(pred/prev_close) becomes ret_lag_1
         new_ret = np.log(pred / (prev_close + 1e-10))
         new_ret_lags = np.zeros(lag_days)
         new_ret_lags[0] = new_ret
@@ -147,8 +132,6 @@ def _recursive_ml_forecast(
 
         current[:lag_days] = new_close_lags
         current[lag_days:n_market] = new_ret_lags
-        # Alt features (positions n_market onward) stay constant
-
     return preds
 
 
@@ -216,7 +199,7 @@ def compare_value_forecasts(
     horizon_days: int = 1,
     test_size: int = 20,
 ) -> ForecastComparison:
-    """Train market-only value models and produce seven-session paths.
+    """Fit market-only value models and produce a short forward path.
 
     ``alt_features`` is retained for older callers but ignored until a dated
     alternative-feature training panel exists. Augmented fields stay empty.
@@ -242,7 +225,6 @@ def compare_value_forecasts(
             models=[degraded_output],
         )
 
-    # Build supervised datasets
     X_base, y, _ = _build_regression_dataset(close_arr, lag_days=5)
     Xb_train, Xb_test, y_train, y_test = _train_test_split_time(X_base, y, test_size=test_size)
 
@@ -283,7 +265,7 @@ def compare_value_forecasts(
                 reason=_failure_reason("holdout_failed", exc),
             ))
 
-    # ── Forward Trajectories (train on ALL data, forecast horizon_days) ──
+    # Holdout diagnostics above use past data; the displayed path refits on all closes.
     _add_trajectories(outputs, close_arr, X_base, y, horizon_days)
     for model in outputs:
         if model.baseline_trajectory:

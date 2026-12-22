@@ -1,15 +1,7 @@
-"""Text features — sentiment, polarity, topic signals from multiple text sources.
+"""Headline sentiment and document counts for current source snapshots.
 
-Sources: Reddit posts, Yahoo Finance News, SEC EDGAR filings.
-
-Features:
-- Sentiment mean and variance (aggregated across sources)
-- Polarity skew
-- Source-specific sentiment (reddit, news, sec)
-- Recency-weighted sentiment
-- Publisher/source diversity
-
-Must include: document count (per source), time coverage, source identifier.
+SEC submission metadata contributes form counts. SEC sentiment requires filing
+text, which the current ingestion adapter does not collect.
 """
 from __future__ import annotations
 
@@ -27,16 +19,13 @@ class TextFeatureBatch:
     """Text-derived features for one ticker (multi-source)."""
     ticker: str
     effective_date: str
-    # Aggregate sentiment
     sentiment_mean: float | None = None
     sentiment_variance: float | None = None
     polarity_skew: float | None = None
     recency_weighted_sentiment: float | None = None
-    # Per-source sentiment
     reddit_sentiment_mean: float | None = None
     news_sentiment_mean: float | None = None
     sec_sentiment_mean: float | None = None
-    # Volume
     document_count_7d: int = 0
     document_count_30d: int = 0
     reddit_doc_count: int = 0
@@ -46,12 +35,9 @@ class TextFeatureBatch:
     sec_10q_count_30d: int = 0
     sec_8k_count_30d: int = 0
     sec_days_since_latest: float | None = None
-    # Source diversity
     source_diversity: float | None = None
-    # News-specific
     news_volume_per_day: float | None = None
     publisher_diversity: float | None = None
-    # Metadata (mandatory)
     metadata: FeatureMetadata = field(default_factory=lambda: FeatureMetadata(support_count=0))
 
     def to_dict(self) -> dict:
@@ -79,11 +65,7 @@ class TextFeatureBatch:
 
 
 def _score_sentiment(title: str) -> float:
-    """Rule-based sentiment scoring from headline text.
-
-    Returns score in [-1, 1].
-    V1 uses keyword matching. V2 would use a proper NLP model.
-    """
+    """Count positive and negative keyword hits in a headline, returning [-1, 1]."""
     title_lower = title.lower()
 
     positive_keywords = [
@@ -99,7 +81,7 @@ def _score_sentiment(title: str) -> float:
     neg_count = sum(1 for k in negative_keywords if k in title_lower)
 
     if pos_count + neg_count == 0:
-        return 0.0  # Neutral
+        return 0.0
     return (pos_count - neg_count) / (pos_count + neg_count)
 
 
@@ -126,25 +108,21 @@ def compute_text_features(
     if run_timestamp is None:
         run_timestamp = datetime.now(timezone.utc)
 
-    # Unify all text into (title, published_at, source_label) tuples
     unified: list[tuple[str, str | None, str]] = []
 
-    # Legacy TextDocument support
     if documents:
         for doc in documents:
             unified.append((doc.title, doc.published_at, doc.source))
 
-    # Reddit posts
     if reddit_posts:
         for post in reddit_posts:
             unified.append((post.title, post.created_utc, "reddit"))
 
-    # News articles
     if news_articles:
         for article in news_articles:
             unified.append((article.title, article.published_at, "news"))
 
-    # SEC filing titles are generated form labels, not filing prose.
+    # A filing with no stored text contributes counts but no sentiment score.
     if filing_records:
         for filing in filing_records:
             text = filing.risk_factors_excerpt or filing.mda_excerpt
@@ -174,7 +152,6 @@ def compute_text_features(
         )
         return batch
 
-    # Filter to documents before effective_date
     cutoff = datetime.fromisoformat(f"{effective_date}T23:59:59+00:00")
     cutoff_7d = cutoff - timedelta(days=7)
     cutoff_30d = cutoff - timedelta(days=30)
@@ -207,7 +184,6 @@ def compute_text_features(
         if pub_at is None:
             continue
         try:
-            # Handle both datetime and date-only strings
             if len(pub_at) == 10:  # YYYY-MM-DD
                 pub_dt = datetime.fromisoformat(f"{pub_at}T12:00:00+00:00")
             else:
@@ -233,7 +209,6 @@ def compute_text_features(
     batch.document_count_7d = len(docs_7d)
     batch.document_count_30d = len(docs_30d)
 
-    # Per-source counts
     batch.reddit_doc_count = sum(1 for _, _, s in docs_30d if s == "reddit")
     batch.news_doc_count = sum(1 for _, _, s in docs_30d if s == "news")
     batch.sec_doc_count = sum(1 for _, _, s in docs_30d if s == "sec")
@@ -245,19 +220,17 @@ def compute_text_features(
         batch.sentiment_mean = float(np.mean(scores_30d))
         batch.sentiment_variance = float(np.var(scores_30d))
 
-        # Polarity skew
         pos_count = np.sum(scores_30d > 0.1)
         neg_count = np.sum(scores_30d < -0.1)
         total = len(scores_30d)
         batch.polarity_skew = float((pos_count - neg_count) / total)
 
-        # Recency-weighted sentiment (exponential decay, half-life = 7 days)
+        # Give each headline half its weight after seven days.
         half_life = 7.0
         weights = np.exp(-np.log(2) * np.array([d for _, d, _ in sentiment_docs]) / half_life)
         if weights.sum() > 0:
             batch.recency_weighted_sentiment = float(np.average(scores_30d, weights=weights))
 
-        # Per-source sentiment
         reddit_scores = [s for s, _, src in sentiment_docs if src == "reddit"]
         news_scores = [s for s, _, src in sentiment_docs if src == "news"]
         sec_scores = [s for s, _, src in sentiment_docs if src == "sec"]
@@ -269,7 +242,6 @@ def compute_text_features(
         if sec_scores:
             batch.sec_sentiment_mean = float(np.mean(sec_scores))
 
-        # Source diversity (Shannon entropy over source labels)
         source_labels = [src for _, _, src in docs_30d]
         unique_sources = set(source_labels)
         if len(unique_sources) > 1:
@@ -278,11 +250,9 @@ def compute_text_features(
             max_entropy = np.log2(len(unique_sources))
             batch.source_diversity = float(entropy / max_entropy) if max_entropy > 0 else 0.0
 
-        # News volume per day
         if batch.news_doc_count > 0:
             batch.news_volume_per_day = batch.news_doc_count / 30.0
 
-        # Publisher diversity (count unique news sources)
         if news_articles:
             publishers = set(a.publisher for a in news_articles)
             if len(publishers) > 1:
@@ -290,7 +260,7 @@ def compute_text_features(
     else:
         missingness["insufficient_documents_30d"] = True
 
-    # Reliability based on document count
+    # This is a support-count heuristic, not measured source accuracy.
     reliability = min(1.0, len(docs_30d) / 20.0)
 
     batch.metadata = FeatureMetadata(
