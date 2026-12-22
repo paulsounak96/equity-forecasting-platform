@@ -72,7 +72,8 @@ def compute_market_features(
 ) -> MarketFeatureBatch:
     """Compute market features from OHLCV data up to effective_date.
 
-    Leakage-safe: only uses data strictly before effective_date.
+    Uses sessions through effective_date. The caller must ensure that session
+    was complete and its bar was available at the forecast cutoff.
     """
     # Filter to dates <= effective_date
     valid = [s for s in snapshots if s.date <= effective_date]

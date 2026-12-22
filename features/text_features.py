@@ -120,7 +120,8 @@ def compute_text_features(
     - news_articles: list of NewsArticle
     - filing_records: list of FilingRecord
 
-    Leakage-safe: only uses documents published before effective_date.
+    Filters by publication date. Historical use also requires a stored snapshot
+    captured when each document was available; live data alone is insufficient.
     """
     if run_timestamp is None:
         run_timestamp = datetime.now(timezone.utc)
@@ -143,11 +144,10 @@ def compute_text_features(
         for article in news_articles:
             unified.append((article.title, article.published_at, "news"))
 
-    # SEC filings: metadata is available, but body text is not downloaded.
+    # SEC filing titles are generated form labels, not filing prose.
     if filing_records:
         for filing in filing_records:
-            # Use risk factors or MDA excerpt as text source
-            text = filing.risk_factors_excerpt or filing.mda_excerpt or filing.title
+            text = filing.risk_factors_excerpt or filing.mda_excerpt
             unified.append((text, filing.filed_date, "sec"))
 
     ticker = ""
@@ -180,6 +180,8 @@ def compute_text_features(
     cutoff_30d = cutoff - timedelta(days=30)
 
     if filing_records:
+        if not any(f.risk_factors_excerpt or f.mda_excerpt for f in filing_records):
+            missingness["no_filing_text"] = True
         eligible = []
         for filing in filing_records:
             try:
@@ -218,9 +220,10 @@ def compute_text_features(
         if pub_dt > cutoff:
             continue  # Leakage protection
 
-        score = _score_sentiment(title)
+        score = _score_sentiment(title) if title else None
         days_since = (cutoff - pub_dt).total_seconds() / 86400.0
-        scored_docs.append((score, days_since, source_label))
+        if score is not None:
+            scored_docs.append((score, days_since, source_label))
 
         if pub_dt >= cutoff_7d:
             docs_7d.append((score, days_since, source_label))
@@ -235,8 +238,9 @@ def compute_text_features(
     batch.news_doc_count = sum(1 for _, _, s in docs_30d if s == "news")
     batch.sec_doc_count = sum(1 for _, _, s in docs_30d if s == "sec")
 
-    if len(docs_30d) >= 3:
-        scores_30d = np.array([s for s, _, _ in docs_30d])
+    sentiment_docs = [(s, d, src) for s, d, src in docs_30d if s is not None]
+    if len(sentiment_docs) >= 3:
+        scores_30d = np.array([s for s, _, _ in sentiment_docs])
 
         batch.sentiment_mean = float(np.mean(scores_30d))
         batch.sentiment_variance = float(np.var(scores_30d))
@@ -249,14 +253,14 @@ def compute_text_features(
 
         # Recency-weighted sentiment (exponential decay, half-life = 7 days)
         half_life = 7.0
-        weights = np.exp(-np.log(2) * np.array([d for _, d, _ in docs_30d]) / half_life)
+        weights = np.exp(-np.log(2) * np.array([d for _, d, _ in sentiment_docs]) / half_life)
         if weights.sum() > 0:
             batch.recency_weighted_sentiment = float(np.average(scores_30d, weights=weights))
 
         # Per-source sentiment
-        reddit_scores = [s for s, _, src in docs_30d if src == "reddit"]
-        news_scores = [s for s, _, src in docs_30d if src == "news"]
-        sec_scores = [s for s, _, src in docs_30d if src == "sec"]
+        reddit_scores = [s for s, _, src in sentiment_docs if src == "reddit"]
+        news_scores = [s for s, _, src in sentiment_docs if src == "news"]
+        sec_scores = [s for s, _, src in sentiment_docs if src == "sec"]
 
         if reddit_scores:
             batch.reddit_sentiment_mean = float(np.mean(reddit_scores))

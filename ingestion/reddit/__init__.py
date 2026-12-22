@@ -3,8 +3,7 @@
 Subreddits: r/stocks, r/wallstreetbets, r/investing, r/options
 Collects: post titles, body text, upvotes, comment counts, awards.
 
-Access: praw library, Reddit API credentials (free tier: 60 req/min).
-No CAPTCHA, no anti-bot risk.
+Access: PRAW with Reddit API credentials. Availability depends on API access.
 
 Without API credentials or on fetch failure, returns no posts.
 """
@@ -66,6 +65,8 @@ def fetch_reddit_signals(
     Uses PRAW when credentials are available.
     Never crashes — returns empty result on failure.
     """
+    if lookback_days < 1:
+        raise ValueError("lookback_days must be positive")
     if cache_dir is None:
         cache_dir = Path("data/raw/reddit")
     cache_dir.mkdir(parents=True, exist_ok=True)
@@ -78,7 +79,11 @@ def fetch_reddit_signals(
         try:
             cached = json.loads(cache_file.read_text(encoding="utf-8"))
             cached_at = datetime.fromisoformat(cached["fetched_at"])
-            if cached.get("source") == "reddit_praw" and (now - cached_at).total_seconds() < 1800:
+            age = (now - cached_at).total_seconds()
+            if (cached.get("source") == "reddit_praw"
+                    and cached.get("ticker") == ticker.upper()
+                    and cached.get("lookback_days") == lookback_days
+                    and 0 <= age < 1800):
                 posts = [RedditPost(**p) for p in cached["posts"]]
                 return posts, RedditIngestionResult(
                     source="reddit_cache",
@@ -90,7 +95,7 @@ def fetch_reddit_signals(
                     coverage_end=cached["posts"][-1]["created_utc"] if cached["posts"] else None,
                     staleness_seconds=(now - cached_at).total_seconds(),
                 )
-        except (json.JSONDecodeError, KeyError, TypeError):
+        except (json.JSONDecodeError, KeyError, TypeError, ValueError):
             pass
 
     # Try real PRAW fetch
@@ -104,6 +109,7 @@ def fetch_reddit_signals(
             "fetched_at": now.isoformat(),
             "source": source,
             "ticker": ticker.upper(),
+            "lookback_days": lookback_days,
             "subreddits": SUBREDDITS,
             "posts": [asdict(p) for p in posts],
         }

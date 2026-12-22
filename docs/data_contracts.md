@@ -10,7 +10,7 @@
 
 ## Feature batches
 
-Feature batches under `features/` carry numeric values and `FeatureMetadata` with support count, missingness, staleness timestamp, source reliability, and source name. `features.aggregation.AggregatedFeatureRow` combines them for a single run. This is a current-run snapshot, not a historical point-in-time training row.
+Feature batches under `features/` carry numeric values and `FeatureMetadata` with support count, missingness, staleness timestamp, source reliability, and source name. `pipelines.research_snapshot.ResearchSnapshot` combines source summaries for one live run. This is not a historical point-in-time training row.
 
 ## Required historical panel
 

@@ -1,6 +1,7 @@
 package fetcher
 
 import (
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -29,8 +30,11 @@ func TestRunRetriesAndPersistsResults(t *testing.T) {
 	cfg.RequestsPerSecond = 100
 	cfg.RawHTMLDir = filepath.Join(t.TempDir(), "html")
 	cfg.RawMetadataDir = filepath.Join(t.TempDir(), "metadata")
-	worker := New(cfg)
-	defer worker.ticker.Stop()
+	worker, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer worker.Close()
 
 	results := worker.Run([]string{server.URL + "/ok", server.URL + "/retry"})
 	if len(results) != 2 {
@@ -69,8 +73,11 @@ func TestRunUsesConcurrentWorkers(t *testing.T) {
 	cfg.RequestsPerSecond = 100
 	cfg.RawHTMLDir = filepath.Join(t.TempDir(), "html")
 	cfg.RawMetadataDir = filepath.Join(t.TempDir(), "metadata")
-	worker := New(cfg)
-	defer worker.ticker.Stop()
+	worker, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer worker.Close()
 	worker.Run([]string{server.URL + "/1", server.URL + "/2", server.URL + "/3"})
 	if peak.Load() < 2 {
 		t.Fatalf("peak concurrent requests = %d, want at least 2", peak.Load())
@@ -89,11 +96,32 @@ func TestRunLimitsRequestStarts(t *testing.T) {
 	cfg.RequestsPerSecond = 25
 	cfg.RawHTMLDir = filepath.Join(t.TempDir(), "html")
 	cfg.RawMetadataDir = filepath.Join(t.TempDir(), "metadata")
-	worker := New(cfg)
-	defer worker.ticker.Stop()
+	worker, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer worker.Close()
 	start := time.Now()
 	worker.Run([]string{server.URL + "/1", server.URL + "/2", server.URL + "/3"})
 	if elapsed := time.Since(start); elapsed < 80*time.Millisecond {
 		t.Fatalf("three requests started too quickly: %s", elapsed)
+	}
+}
+
+func TestNewRejectsInvalidConfig(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.RequestsPerSecond = 0
+	if _, err := New(cfg); err == nil {
+		t.Fatal("expected error for zero request rate")
+	}
+	cfg = DefaultConfig()
+	cfg.MaxWorkers = 0
+	if _, err := New(cfg); err == nil {
+		t.Fatal("expected error for zero workers")
+	}
+	cfg = DefaultConfig()
+	cfg.RequestsPerSecond = math.NaN()
+	if _, err := New(cfg); err == nil {
+		t.Fatal("expected error for non-finite request rate")
 	}
 }

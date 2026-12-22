@@ -15,7 +15,6 @@ Tools:
 - get_signal_coverage
 - run_baseline_forecast
 - run_augmented_forecast
-- compare_forecasts
 """
 from __future__ import annotations
 
@@ -309,9 +308,6 @@ def get_signal_coverage(ticker: str) -> dict:
             "reliability": filing_result.get("metadata", {}).get("source_reliability", 0),
         }
 
-        # Vision
-        sources["vision"] = {"available": False, "reliability": 0.0}
-
         available_count = sum(1 for s in sources.values() if s["available"])
         overall = available_count / len(sources)
 
@@ -333,8 +329,6 @@ def run_baseline_forecast(ticker: str, snapshots: list | None = None) -> dict:
     """
     try:
         from ingestion.market import fetch_market_data
-        from features.market_features import compute_market_features as compute_mkt
-
         if snapshots is None:
             snapshots, _ = fetch_market_data(ticker)
         if not snapshots or len(snapshots) < 60:
@@ -405,47 +399,6 @@ def run_augmented_forecast(ticker: str) -> dict:
     return {
         "success": False, "ticker": ticker, "direction": "uncertain",
         "probability_up": 0.5, "error": "historical_alternative_features_unavailable",
-    }
-
-
-def compare_forecasts(baseline: dict, augmented: dict | None) -> dict:
-    """Tool: Compare baseline vs augmented forecasts.
-
-    Returns delta, significance, and key drivers.
-    """
-    if augmented is None or not augmented.get("success"):
-        return {
-            "baseline_direction": baseline.get("direction", "uncertain"),
-            "augmented_direction": None,
-            "probability_delta": None,
-            "delta_significant": False,
-            "models_disagree": False,
-            "key_drivers": ["market_technicals"],
-            "recommendation": "use_baseline",
-        }
-
-    base_p = baseline.get("probability_up", 0.5)
-    aug_p = augmented.get("probability_up", 0.5)
-    delta = aug_p - base_p
-    significant = abs(delta) > 0.03
-
-    key_drivers = ["market_technicals"]
-    if significant:
-        if delta > 0:
-            key_drivers.append("positive_text_sentiment")
-        else:
-            key_drivers.append("negative_text_sentiment")
-
-    return {
-        "baseline_direction": baseline.get("direction"),
-        "augmented_direction": augmented.get("direction"),
-        "baseline_probability": base_p,
-        "augmented_probability": aug_p,
-        "probability_delta": round(delta, 4),
-        "delta_significant": significant,
-        "models_disagree": baseline.get("direction") != augmented.get("direction"),
-        "key_drivers": key_drivers,
-        "recommendation": "use_augmented" if significant else "use_baseline",
     }
 
 

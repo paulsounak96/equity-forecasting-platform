@@ -92,19 +92,24 @@ def compute_metrics(
     if y_prob is not None:
         brier = float(np.mean((y_prob - y_true) ** 2))
 
-    # AUC (trapezoidal)
+    # AUC from average ranks, including ties and the curve endpoints.
     auc = None
     if y_prob is not None and len(np.unique(y_true)) == 2:
-        sorted_indices = np.argsort(-y_prob)
-        sorted_true = y_true[sorted_indices]
-        n_pos = np.sum(y_true == 1)
+        order = np.argsort(y_prob)
+        scores = y_prob[order]
+        ranks = np.arange(1, n + 1, dtype=float)
+        start = 0
+        while start < n:
+            end = start + 1
+            while end < n and scores[end] == scores[start]:
+                end += 1
+            ranks[start:end] = np.mean(ranks[start:end])
+            start = end
+        original_ranks = np.empty(n, dtype=float)
+        original_ranks[order] = ranks
+        n_pos = int(np.sum(y_true == 1))
         n_neg = n - n_pos
-        if n_pos > 0 and n_neg > 0:
-            cum_tp = np.cumsum(sorted_true)
-            cum_fp = np.cumsum(1 - sorted_true)
-            tpr_curve = cum_tp / n_pos
-            fpr_curve = cum_fp / n_neg
-            auc = float(abs(np.trapezoid(tpr_curve, fpr_curve)))
+        auc = float((np.sum(original_ranks[y_true == 1]) - n_pos * (n_pos + 1) / 2) / (n_pos * n_neg))
 
     return ModelMetrics(
         auc=round(auc, 4) if auc is not None else None,
@@ -130,6 +135,13 @@ def evaluate_models(
     result = EvaluationResult(ticker=ticker, n_total_samples=len(y))
     n_total = len(y)
 
+    if n_splits < 1 or min_train_size < 1:
+        raise ValueError("n_splits and min_train_size must be positive")
+    if X_market.ndim != 2 or X_augmented.ndim != 2 or X_market.shape[0] != n_total or X_augmented.shape[0] != n_total:
+        raise ValueError("market, augmented, and target rows must align")
+    if not np.all(np.isfinite(X_market)) or not np.all(np.isfinite(X_augmented)) or not np.all(np.isfinite(y)):
+        raise ValueError("model inputs must be finite")
+
     if n_total < min_train_size + 20:
         result.degraded = True
         result.degraded_reason = "insufficient_samples"
@@ -139,6 +151,7 @@ def evaluate_models(
 
     baseline_log_metrics = []
     baseline_tree_metrics = []
+    baseline_mean_metrics = []
     augmented_log_metrics = []
     augmented_tree_metrics = []
 
@@ -157,6 +170,11 @@ def evaluate_models(
 
         if len(y_test) < 5 or len(np.unique(y_train)) < 2:
             continue
+
+        p_mean = train_historical_mean(y_train)
+        probs_mean = np.full(len(y_test), p_mean)
+        preds_mean = (probs_mean >= 0.5).astype(float)
+        baseline_mean_metrics.append(compute_metrics(y_test, preds_mean, probs_mean))
 
         # Normalize
         X_mkt_train_n, X_mkt_test_n = normalize_features(X_mkt_train, X_mkt_test)
@@ -193,12 +211,7 @@ def evaluate_models(
     result.augmented_logistic = _average_metrics(augmented_log_metrics)
     result.augmented_tree = _average_metrics(augmented_tree_metrics)
 
-    # Historical mean baseline
-    p_up = train_historical_mean(y)
-    result.baseline_mean = ModelMetrics(
-        auc=0.5, f1=0.0, balanced_accuracy=0.5, brier_score=round(float(p_up * (1 - p_up)), 4),
-        n_samples=len(y),
-    )
+    result.baseline_mean = _average_metrics(baseline_mean_metrics)
 
     # Deltas
     if result.baseline_logistic.auc is not None and result.augmented_logistic.auc is not None:

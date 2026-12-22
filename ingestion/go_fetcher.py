@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import platform
 import shutil
@@ -109,6 +110,8 @@ class GoFetcher:
         html_dir: str = "data/raw/go_fetch",
         metadata_dir: str = "data/raw/go_fetch/meta",
     ):
+        if workers < 1 or workers > 64 or not math.isfinite(rps) or rps <= 0 or rps > 1000:
+            raise ValueError("workers must be 1..64 and rps must be finite and in (0, 1000]")
         self.workers = workers
         self.rps = rps
         self.html_dir = html_dir

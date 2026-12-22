@@ -15,6 +15,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net/url"
 	"os"
 	"strings"
 
@@ -49,6 +50,18 @@ func main() {
 	if len(urls) == 0 {
 		log.Fatal("no URLs found in file")
 	}
+	if *workers < 1 || *workers > 64 || *rps <= 0 || *rps > 1000 {
+		log.Fatal("workers must be 1-64 and rps must be greater than 0 and at most 1000")
+	}
+	for _, rawURL := range urls {
+		parsed, err := url.Parse(rawURL)
+		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" {
+			log.Fatalf("invalid HTTP URL: %q", rawURL)
+		}
+		if (parsed.Hostname() == "data.sec.gov" || parsed.Hostname() == "www.sec.gov") && os.Getenv("SEC_USER_AGENT") == "" {
+			log.Fatal("SEC_USER_AGENT is required for SEC requests")
+		}
+	}
 	log.Printf("loaded %d URL(s) from %s", len(urls), *urlsFile)
 
 	cfg := fetcher.DefaultConfig()
@@ -60,7 +73,11 @@ func main() {
 		cfg.UserAgent = agent
 	}
 
-	w := fetcher.New(cfg)
+	w, err := fetcher.New(cfg)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer w.Close()
 	results := w.Run(urls)
 
 	ok, failed := 0, 0

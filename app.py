@@ -67,6 +67,9 @@ def show_forecasts(snapshot: ResearchSnapshot) -> None:
         st.warning(f"Value forecasts unavailable: {snapshot.value_error}")
     elif comparison is not None:
         models = [model for model in comparison.models if not model.degraded and model.baseline_trajectory]
+        for model in comparison.models:
+            if model.degraded:
+                st.warning(f"{model.model_name} unavailable: {model.reason}")
         if models:
             paths = pd.DataFrame({
                 "Future session": range(1, comparison.horizon_days + 1),
@@ -86,7 +89,7 @@ def show_forecasts(snapshot: ResearchSnapshot) -> None:
                 "holdout; tree models use observed lag inputs. These errors are not a fair model ranking."
             )
         else:
-            st.warning("Value forecasts unavailable: insufficient price history.")
+            st.warning("No value model produced a valid forecast.")
 
     st.info(
         "Augmented forecasts are unavailable. Current alternative-source observations "

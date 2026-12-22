@@ -42,6 +42,11 @@ class ForecastComparison:
     models: list[ModelForecastOutput]
 
 
+def _failure_reason(stage: str, exc: Exception) -> str:
+    detail = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
+    return f"{stage}:{detail}"
+
+
 def _safe_metrics(y_true: np.ndarray, y_pred: np.ndarray) -> ForecastMetrics:
     """Compute MAE/RMSE/MAPE safely."""
     if len(y_true) == 0:
@@ -57,11 +62,10 @@ def _safe_metrics(y_true: np.ndarray, y_pred: np.ndarray) -> ForecastMetrics:
 def _build_regression_dataset(
     closes: np.ndarray,
     lag_days: int = 5,
-    alt_features: dict[str, float | None] | None = None,
 ) -> tuple[np.ndarray, np.ndarray, list[str]]:
     """Build supervised dataset for next-day close forecasting.
 
-    X uses lagged closes and lagged returns. Optionally appends alt features.
+    X uses lagged closes and lagged returns.
     y is next-day close.
     """
     if len(closes) <= lag_days + 1:
@@ -74,11 +78,6 @@ def _build_regression_dataset(
         feature_names.append(f"close_lag_{i}")
     for i in range(1, lag_days + 1):
         feature_names.append(f"ret_lag_{i}")
-
-    alt_keys = []
-    if alt_features:
-        alt_keys = sorted(alt_features.keys())
-        feature_names.extend([f"alt_{k}" for k in alt_keys])
 
     X_rows: list[list[float]] = []
     y_rows: list[float] = []
@@ -98,12 +97,6 @@ def _build_regression_dataset(
                 row.append(float(log_returns[ret_idx]))
             else:
                 row.append(0.0)
-
-        # Alternative features (constant for the run in v1)
-        if alt_keys:
-            for k in alt_keys:
-                v = alt_features.get(k)
-                row.append(float(v) if v is not None else 0.0)
 
         X_rows.append(row)
         y_rows.append(float(closes[t]))
@@ -136,6 +129,8 @@ def _recursive_ml_forecast(
 
     for _ in range(steps):
         pred = float(model.predict(current.reshape(1, -1))[0])
+        if not np.isfinite(pred) or pred <= 0:
+            raise ValueError("invalid_recursive_price")
         preds.append(pred)
 
         # Shift close lags: pred becomes lag_1, old lag_i -> lag_{i+1}
@@ -157,88 +152,60 @@ def _recursive_ml_forecast(
     return preds
 
 
-def _forecast_arima(y_train: np.ndarray, steps: int, exog_train: np.ndarray | None = None, exog_test: np.ndarray | None = None) -> np.ndarray:
-    """ARIMA forecast (fallback to naive if unavailable)."""
-    try:
-        from statsmodels.tsa.arima.model import ARIMA
+def _forecast_arima(y_train: np.ndarray, steps: int) -> np.ndarray:
+    """Fit ARIMA and forecast; fitting errors are reported by the caller."""
+    import warnings
 
-        if len(y_train) < 20:
-            raise ValueError("insufficient_points_for_arima")
+    from statsmodels.tsa.arima.model import ARIMA
+    from statsmodels.tools.sm_exceptions import ConvergenceWarning, EstimationWarning
 
-        model = ARIMA(y_train, order=(2, 1, 2), exog=exog_train)
-        fitted = model.fit()
-        preds = fitted.forecast(steps=steps, exog=exog_test)
-        return np.array(preds, dtype=float)
-    except Exception:
-        # fallback: last value persistence
-        if len(y_train) == 0:
-            return np.zeros(steps)
-        return np.full(steps, float(y_train[-1]))
+    if len(y_train) < 20:
+        raise ValueError("insufficient_points_for_arima")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", EstimationWarning)
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        fitted = ARIMA(y_train, order=(2, 1, 2)).fit()
+    if not fitted.mle_retvals.get("converged", False):
+        raise ValueError("arima_not_converged")
+    return np.asarray(fitted.forecast(steps=steps), dtype=float)
 
 
 def _forecast_exp_smoothing(y_train: np.ndarray, steps: int) -> np.ndarray:
     """Exponential smoothing forecast."""
-    try:
-        from statsmodels.tsa.holtwinters import ExponentialSmoothing
+    from statsmodels.tsa.holtwinters import ExponentialSmoothing
 
-        if len(y_train) < 12:
-            raise ValueError("insufficient_points_for_exp_smoothing")
-
-        model = ExponentialSmoothing(y_train, trend="add", seasonal=None, damped_trend=True)
-        fit = model.fit(optimized=True)
-        preds = fit.forecast(steps)
-        return np.array(preds, dtype=float)
-    except Exception:
-        if len(y_train) == 0:
-            return np.zeros(steps)
-        return np.full(steps, float(y_train[-1]))
+    if len(y_train) < 12:
+        raise ValueError("insufficient_points_for_exp_smoothing")
+    model = ExponentialSmoothing(y_train, trend="add", seasonal=None, damped_trend=True)
+    return np.asarray(model.fit(optimized=True).forecast(steps), dtype=float)
 
 
 def _forecast_random_forest(X_train: np.ndarray, y_train: np.ndarray, X_test: np.ndarray) -> np.ndarray:
     """Random Forest regressor forecast."""
-    try:
-        from sklearn.ensemble import RandomForestRegressor
+    from sklearn.ensemble import RandomForestRegressor
 
-        if len(X_train) < 20:
-            raise ValueError("insufficient_points_for_rf")
-
-        model = RandomForestRegressor(
-            n_estimators=200,
-            max_depth=6,
-            min_samples_leaf=4,
-            random_state=42,
-        )
-        model.fit(X_train, y_train)
-        return np.array(model.predict(X_test), dtype=float)
-    except Exception:
-        if len(y_train) == 0:
-            return np.zeros(len(X_test))
-        return np.full(len(X_test), float(y_train[-1]))
+    if len(X_train) < 20:
+        raise ValueError("insufficient_points_for_rf")
+    model = RandomForestRegressor(
+        n_estimators=200, max_depth=6, min_samples_leaf=4, random_state=42,
+    )
+    model.fit(X_train, y_train)
+    return np.asarray(model.predict(X_test), dtype=float)
 
 
 def _forecast_xgboost(X_train: np.ndarray, y_train: np.ndarray, X_test: np.ndarray) -> np.ndarray:
     """XGBoost regressor forecast."""
-    try:
-        import xgboost as xgb
+    import xgboost as xgb
 
-        if len(X_train) < 20:
-            raise ValueError("insufficient_points_for_xgboost")
-
-        model = xgb.XGBRegressor(
-            n_estimators=250,
-            max_depth=4,
-            learning_rate=0.05,
-            subsample=0.9,
-            colsample_bytree=0.9,
-            objective="reg:squarederror",
-            random_state=42,
-        )
-        model.fit(X_train, y_train)
-        return np.array(model.predict(X_test), dtype=float)
-    except Exception:
-        if len(y_train) == 0:
-            return np.zeros(len(X_test))
-        return np.full(len(X_test), float(y_train[-1]))
+    if len(X_train) < 20:
+        raise ValueError("insufficient_points_for_xgboost")
+    model = xgb.XGBRegressor(
+        n_estimators=250, max_depth=4, learning_rate=0.05,
+        subsample=0.9, colsample_bytree=0.9,
+        objective="reg:squarederror", random_state=42,
+    )
+    model.fit(X_train, y_train)
+    return np.asarray(model.predict(X_test), dtype=float)
 
 
 def compare_value_forecasts(
@@ -255,6 +222,12 @@ def compare_value_forecasts(
     alternative-feature training panel exists. Augmented fields stay empty.
     """
     close_arr = np.array(closes, dtype=float)
+    if horizon_days < 1 or horizon_days > 30:
+        raise ValueError("horizon_days must be between 1 and 30")
+    if test_size < 1:
+        raise ValueError("test_size must be positive")
+    if not np.all(np.isfinite(close_arr)) or np.any(close_arr <= 0):
+        raise ValueError("closes must be finite positive prices")
     if len(close_arr) < 40:
         degraded_output = ModelForecastOutput(
             model_name="all",
@@ -270,7 +243,7 @@ def compare_value_forecasts(
         )
 
     # Build supervised datasets
-    X_base, y, _ = _build_regression_dataset(close_arr, lag_days=5, alt_features=None)
+    X_base, y, _ = _build_regression_dataset(close_arr, lag_days=5)
     Xb_train, Xb_test, y_train, y_test = _train_test_split_time(X_base, y, test_size=test_size)
 
     if len(y_test) == 0:
@@ -287,57 +260,35 @@ def compare_value_forecasts(
             models=[degraded_output],
         )
 
+    holdout_models = (
+        ("ARIMA", lambda: _forecast_arima(y_train, len(y_test))),
+        ("ExponentialSmoothing", lambda: _forecast_exp_smoothing(y_train, len(y_test))),
+        ("RandomForest", lambda: _forecast_random_forest(Xb_train, y_train, Xb_test)),
+        ("XGBoost", lambda: _forecast_xgboost(Xb_train, y_train, Xb_test)),
+    )
     outputs: list[ModelForecastOutput] = []
-
-    # ARIMA
-    arima_base_test = _forecast_arima(y_train, steps=len(y_test))
-    arima_out = ModelForecastOutput(
-        model_name="ARIMA",
-        baseline_pred=float(arima_base_test[-1]),
-        actual_last=float(y_test[-1]),
-        baseline_metrics=_safe_metrics(y_test, arima_base_test),
-    )
-    outputs.append(arima_out)
-
-    # Exponential Smoothing (baseline only; augmented not native)
-    exp_base_test = _forecast_exp_smoothing(y_train, steps=len(y_test))
-    exp_out = ModelForecastOutput(
-        model_name="ExponentialSmoothing",
-        baseline_pred=float(exp_base_test[-1]),
-        actual_last=float(y_test[-1]),
-        baseline_metrics=_safe_metrics(y_test, exp_base_test),
-    )
-    outputs.append(exp_out)
-
-    # Random Forest
-    rf_base_test = _forecast_random_forest(Xb_train, y_train, Xb_test)
-    rf_out = ModelForecastOutput(
-        model_name="RandomForest",
-        baseline_pred=float(rf_base_test[-1]),
-        actual_last=float(y_test[-1]),
-        baseline_metrics=_safe_metrics(y_test, rf_base_test),
-    )
-    outputs.append(rf_out)
-
-    # XGBoost
-    xgb_base_test = _forecast_xgboost(Xb_train, y_train, Xb_test)
-    xgb_out = ModelForecastOutput(
-        model_name="XGBoost",
-        baseline_pred=float(xgb_base_test[-1]),
-        actual_last=float(y_test[-1]),
-        baseline_metrics=_safe_metrics(y_test, xgb_base_test),
-    )
-    outputs.append(xgb_out)
+    for name, forecast in holdout_models:
+        try:
+            predictions = forecast()
+            if len(predictions) != len(y_test) or not np.all(np.isfinite(predictions)) or np.any(predictions <= 0):
+                raise ValueError("invalid_holdout_predictions")
+            outputs.append(ModelForecastOutput(
+                model_name=name,
+                baseline_metrics=_safe_metrics(y_test, predictions),
+                actual_last=float(y_test[-1]),
+            ))
+        except Exception as exc:
+            outputs.append(ModelForecastOutput(
+                model_name=name, degraded=True,
+                reason=_failure_reason("holdout_failed", exc),
+            ))
 
     # ── Forward Trajectories (train on ALL data, forecast horizon_days) ──
     _add_trajectories(outputs, close_arr, X_base, y, horizon_days)
     for model in outputs:
-        model.baseline_pred = model.baseline_trajectory[-1]
+        if model.baseline_trajectory:
+            model.baseline_pred = model.baseline_trajectory[-1]
         model.actual_last = float(close_arr[-1])
-        model.augmented_pred = None
-        model.delta_pred = None
-        model.augmented_metrics = ForecastMetrics()
-        model.augmented_trajectory = []
 
     return ForecastComparison(
         ticker=ticker,
@@ -355,45 +306,47 @@ def _add_trajectories(
     horizon_days: int,
     lag_days: int = 5,
 ) -> None:
-    """Compute multi-day forward trajectories for each model.
-
-    Trains on ALL available data and forecasts horizon_days into the future.
-    Modifies outputs in-place by setting baseline_trajectory / augmented_trajectory.
-    """
+    """Fit each surviving model on all prices and forecast forward."""
     current_market = np.array(
         [close_arr[-i] for i in range(1, lag_days + 1)]
         + [np.log(close_arr[-i] / close_arr[-i - 1]) for i in range(1, lag_days + 1)],
         dtype=float,
     )
-    current_base = current_market
-    # ARIMA
-    arima_base_traj = _forecast_arima(y, steps=horizon_days).tolist()
-    outputs[0].baseline_trajectory = arima_base_traj
 
-    # Exponential Smoothing (no exog support)
-    exp_traj = _forecast_exp_smoothing(y, steps=horizon_days).tolist()
-    outputs[1].baseline_trajectory = exp_traj
-
-    # Random Forest
-    try:
+    def forest_path() -> list[float]:
         from sklearn.ensemble import RandomForestRegressor
-        rf_b = RandomForestRegressor(n_estimators=200, max_depth=6, min_samples_leaf=4, random_state=42)
-        rf_b.fit(X_base, y)
-        outputs[2].baseline_trajectory = _recursive_ml_forecast(rf_b, current_base, horizon_days, lag_days)
 
-    except Exception:
-        fallback = [float(y[-1])] * horizon_days
-        outputs[2].baseline_trajectory = fallback
+        model = RandomForestRegressor(
+            n_estimators=200, max_depth=6, min_samples_leaf=4, random_state=42,
+        )
+        model.fit(X_base, y)
+        return _recursive_ml_forecast(model, current_market, horizon_days, lag_days)
 
-    # XGBoost
-    try:
+    def xgboost_path() -> list[float]:
         import xgboost as xgb
-        xgb_b = xgb.XGBRegressor(n_estimators=250, max_depth=4, learning_rate=0.05,
-                                   subsample=0.9, colsample_bytree=0.9,
-                                   objective="reg:squarederror", random_state=42)
-        xgb_b.fit(X_base, y)
-        outputs[3].baseline_trajectory = _recursive_ml_forecast(xgb_b, current_base, horizon_days, lag_days)
 
-    except Exception:
-        fallback = [float(y[-1])] * horizon_days
-        outputs[3].baseline_trajectory = fallback
+        model = xgb.XGBRegressor(
+            n_estimators=250, max_depth=4, learning_rate=0.05,
+            subsample=0.9, colsample_bytree=0.9,
+            objective="reg:squarederror", random_state=42,
+        )
+        model.fit(X_base, y)
+        return _recursive_ml_forecast(model, current_market, horizon_days, lag_days)
+
+    forward_models = {
+        "ARIMA": lambda: _forecast_arima(y, horizon_days),
+        "ExponentialSmoothing": lambda: _forecast_exp_smoothing(y, horizon_days),
+        "RandomForest": forest_path,
+        "XGBoost": xgboost_path,
+    }
+    for output in outputs:
+        if output.degraded:
+            continue
+        try:
+            path = np.asarray(forward_models[output.model_name](), dtype=float)
+            if len(path) != horizon_days or not np.all(np.isfinite(path)) or np.any(path <= 0):
+                raise ValueError("invalid_forward_predictions")
+            output.baseline_trajectory = path.tolist()
+        except Exception as exc:
+            output.degraded = True
+            output.reason = _failure_reason("forward_fit_failed", exc)

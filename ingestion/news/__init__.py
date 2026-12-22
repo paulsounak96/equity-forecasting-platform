@@ -61,7 +61,10 @@ def fetch_news_signals(
         try:
             cached = json.loads(cache_file.read_text(encoding="utf-8"))
             cached_at = datetime.fromisoformat(cached["fetched_at"])
-            if cached.get("schema_version") == 2 and (now - cached_at).total_seconds() < 3600:
+            age = (now - cached_at).total_seconds()
+            if (cached.get("schema_version") == 2
+                    and cached.get("ticker") == ticker.upper()
+                    and 0 <= age < 3600):
                 articles = [NewsArticle(**a) for a in cached["articles"]]
                 return articles, NewsIngestionResult(
                     source="news_cache",
@@ -72,7 +75,7 @@ def fetch_news_signals(
                     coverage_end=articles[-1].published_at if articles else None,
                     staleness_seconds=(now - cached_at).total_seconds(),
                 )
-        except (json.JSONDecodeError, KeyError, TypeError):
+        except (json.JSONDecodeError, KeyError, TypeError, ValueError):
             pass
 
     # Fetch from yfinance

@@ -5,8 +5,12 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "alternative-data-equity-forecasting"
 version = "2.0.0"
-description = "Alternative-data-driven equity forecasting platform with coverage-aware features and honest uncertainty"
+description = "Equity research prototypes with market forecasts and alternative-source coverage"
 requires-python = ">=3.10"
+
+[tool.setuptools.packages.find]
+include = ["api*", "agents*", "features*", "ingestion*", "models*", "pipelines*"]
+namespaces = true
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

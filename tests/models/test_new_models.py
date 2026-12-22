@@ -18,7 +18,6 @@ from models.augmented import (
     predict_augmented,
 )
 from models.evaluation.benchmark import compute_metrics, evaluate_models, ModelMetrics
-from models.explainability import explain_prediction, FeatureContribution
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -119,6 +118,12 @@ class TestAugmentedModels:
 # ═══════════════════════════════════════════════════════════════════════════════
 
 class TestEvaluation:
+    def test_auc_handles_tied_probabilities(self):
+        y = np.array([0, 1, 0, 1], dtype=float)
+        probabilities = np.full(4, 0.5)
+        metrics = compute_metrics(y, np.ones(4), probabilities)
+        assert metrics.auc == 0.5
+
     def test_compute_metrics_basic(self):
         y_true = np.array([1, 1, 0, 0, 1])
         y_pred = np.array([1, 0, 0, 1, 1])
@@ -148,6 +153,7 @@ class TestEvaluation:
         assert not result.degraded
         assert result.n_splits > 0
         assert result.baseline_logistic.auc is not None
+        assert 0 < result.baseline_mean.n_samples < len(y)
 
     def test_evaluate_insufficient_data(self):
         X = np.random.randn(20, 3)
@@ -155,50 +161,3 @@ class TestEvaluation:
         result = evaluate_models(X, X, y, "TEST")
         assert result.degraded
         assert result.degraded_reason == "insufficient_samples"
-
-
-# ═══════════════════════════════════════════════════════════════════════════════
-# Explainability Tests
-# ═══════════════════════════════════════════════════════════════════════════════
-
-class TestExplainability:
-    def test_basic_explanation(self):
-        expl = explain_prediction(
-            ticker="AAPL",
-            effective_date="2026-06-30",
-            baseline_prob=0.55,
-            augmented_prob=0.62,
-            feature_values={"ret_1d_lag1": 0.01, "text_sentiment_mean": 0.3},
-            coverage_score=0.8,
-        )
-        assert expl.baseline_direction == "up"
-        assert expl.augmented_direction == "up"
-        assert expl.prediction_delta == pytest.approx(0.07)
-        assert "bullish" in expl.delta_interpretation.lower() or "toward bullish" in expl.delta_interpretation.lower()
-
-    def test_degraded_explanation(self):
-        expl = explain_prediction(
-            ticker="AAPL",
-            effective_date="2026-06-30",
-            baseline_prob=0.45,
-            augmented_prob=None,
-            feature_values={"ret_1d_lag1": -0.02},
-            coverage_score=0.3,
-        )
-        assert expl.degraded is True
-        assert expl.augmented_direction is None
-        assert expl.coverage_condition == "minimal"
-
-    def test_contributors_sorted_by_magnitude(self):
-        expl = explain_prediction(
-            ticker="AAPL",
-            effective_date="2026-06-30",
-            baseline_prob=0.5,
-            augmented_prob=0.6,
-            feature_values={"ret_1d_lag1": 0.01, "text_sentiment_mean": 0.5, "vol_20d": -0.03},
-            coverage_score=0.7,
-        )
-        if len(expl.top_contributors) >= 2:
-            # Should be sorted by |contribution|
-            contribs = [abs(c.contribution) for c in expl.top_contributors]
-            assert contribs == sorted(contribs, reverse=True)

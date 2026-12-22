@@ -1,11 +1,7 @@
 """Augmented models — market + alternative data features.
 
-Section 16:
-- market + text features
-- market + vision features
-- market + combined alt data
-
-Augmented models must never hide baseline performance.
+These training helpers require an information-time-aligned historical feature
+panel. The live API does not run them until such a panel exists.
 """
 from __future__ import annotations
 
@@ -28,10 +24,9 @@ class AugmentedPrediction:
     model_name: str
     predicted_direction: str
     probability_up: float
-    feature_set: str  # "market+text", "market+vision", "market+combined"
+    feature_set: str
     n_features_used: int
     n_features_missing: int
-    confidence: float
 
 
 def train_augmented_logistic(
@@ -104,11 +99,6 @@ def predict_augmented(
     preds, probs = predict_logistic_regression(X.reshape(1, -1), weights)
     p_up = float(probs[0])
 
-    # Confidence decreases with missing features
-    base_confidence = 0.7
-    missing_penalty = n_features_missing * 0.05
-    confidence = max(0.2, base_confidence - missing_penalty)
-
     return AugmentedPrediction(
         model_name=model_name,
         predicted_direction="up" if p_up >= 0.5 else "down",
@@ -116,5 +106,4 @@ def predict_augmented(
         feature_set=feature_set,
         n_features_used=X.shape[0] - n_features_missing,
         n_features_missing=n_features_missing,
-        confidence=confidence,
     )

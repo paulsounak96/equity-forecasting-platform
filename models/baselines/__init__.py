@@ -20,7 +20,6 @@ class BaselinePrediction:
     model_name: str
     predicted_direction: str  # "up" or "down"
     probability_up: float
-    confidence: float  # 0-1 based on training quality
     n_training_samples: int
 
 
@@ -39,7 +38,6 @@ def predict_historical_mean(p_up: float) -> BaselinePrediction:
         model_name="historical_mean",
         predicted_direction="up" if p_up >= 0.5 else "down",
         probability_up=p_up,
-        confidence=0.3,  # Low confidence — it's just the mean
         n_training_samples=0,
     )
 

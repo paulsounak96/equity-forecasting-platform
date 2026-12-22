@@ -68,7 +68,8 @@ def compute_social_features(
 ) -> SocialFeatureBatch:
     """Compute social engagement features from Reddit posts.
 
-    Leakage-safe: only uses posts created before effective_date.
+    Filters posts by timestamp. Historical use also requires dated snapshots
+    captured when the posts were actually available.
     """
     if run_timestamp is None:
         run_timestamp = datetime.now(timezone.utc)

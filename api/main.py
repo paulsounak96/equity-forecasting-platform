@@ -7,13 +7,13 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel
 
 app = FastAPI(
     title="Alternative Data Equity Forecasting API",
     version="2.0.0",
-    description="Forecast equity returns using market + alternative data signals.",
+    description="Market-only forecast prototypes and current alternative-source coverage.",
 )
 
 
@@ -43,12 +43,13 @@ class CoverageResponse(BaseModel):
     news_available: bool
     fundamentals_available: bool
     filings_available: bool
-    vision_available: bool
     sources_active: int
 
 
 class ValueForecastModelResponse(BaseModel):
     name: str
+    degraded: bool = False
+    reason: str = ""
     baseline_pred: float | None = None
     augmented_pred: float | None = None
     actual_last: float | None = None
@@ -82,12 +83,11 @@ def run_forecast(request: ForecastRequest) -> ForecastResponse:
     """Run full forecast pipeline for a ticker."""
     from agents.tools.mcp_tools import (
         run_baseline_forecast,
-        run_augmented_forecast,
         get_signal_coverage,
     )
     from pipelines.signals.resolver import resolve_ticker
 
-    ticker = request.ticker.upper()
+    ticker = request.ticker.strip().upper()
     resolved = resolve_ticker(ticker)
     if not resolved:
         raise HTTPException(status_code=404, detail=f"Ticker '{ticker}' not supported")
@@ -102,30 +102,18 @@ def run_forecast(request: ForecastRequest) -> ForecastResponse:
     # Coverage check
     coverage = get_signal_coverage(ticker)
 
-    # Run augmented if coverage sufficient
-    augmented = None
-    if any(coverage.get("source_details", {}).get(name, {}).get("available")
-           for name in ("reddit", "news", "fundamentals", "filings")):
-        augmented = run_augmented_forecast(ticker)
-        if not augmented.get("success"):
-            augmented = None
-
-    delta = None
-    if augmented:
-        delta = round(augmented["probability_up"] - baseline["probability_up"], 4)
-
     return ForecastResponse(
         ticker=ticker,
         run_id=run_id,
         effective_date=baseline["effective_date"],
         baseline_direction=baseline["direction"],
         baseline_probability_up=baseline["probability_up"],
-        augmented_direction=augmented["direction"] if augmented else None,
-        augmented_probability_up=augmented["probability_up"] if augmented else None,
-        prediction_delta=delta,
+        augmented_direction=None,
+        augmented_probability_up=None,
+        prediction_delta=None,
         source_coverage=coverage["overall_coverage"],
-        degraded_mode=augmented is None,
-        degraded_reasons=["historical_alternative_features_unavailable"] if augmented is None else [],
+        degraded_mode=True,
+        degraded_reasons=["historical_alternative_features_unavailable"],
     )
 
 
@@ -145,13 +133,12 @@ def get_coverage(ticker: str) -> CoverageResponse:
         news_available=details.get("news", {}).get("available", False),
         fundamentals_available=details.get("fundamentals", {}).get("available", False),
         filings_available=details.get("filings", {}).get("available", False),
-        vision_available=details.get("vision", {}).get("available", False),
         sources_active=coverage["sources_available"],
     )
 
 
 @app.get("/forecast/value/{ticker}", response_model=ValueForecastResponse)
-def run_value_forecast(ticker: str, horizon_days: int = 1) -> ValueForecastResponse:
+def run_value_forecast(ticker: str, horizon_days: int = Query(1, ge=1, le=30)) -> ValueForecastResponse:
     """Run next-day/short-horizon stock value forecasting using multiple models.
 
     Models included:
@@ -162,8 +149,11 @@ def run_value_forecast(ticker: str, horizon_days: int = 1) -> ValueForecastRespo
     """
     from ingestion.market import fetch_market_data
     from models.forecasting import compare_value_forecasts
+    from pipelines.signals.resolver import resolve_ticker
 
-    ticker_up = ticker.upper()
+    ticker_up = ticker.strip().upper()
+    if resolve_ticker(ticker_up) is None:
+        raise HTTPException(status_code=404, detail=f"Ticker '{ticker_up}' not supported")
     snapshots, ingestion = fetch_market_data(ticker_up)
     if not ingestion.success or len(snapshots) < 40:
         raise HTTPException(status_code=503, detail="insufficient_market_data_for_value_forecast")
@@ -185,6 +175,8 @@ def run_value_forecast(ticker: str, horizon_days: int = 1) -> ValueForecastRespo
         out_models.append(
             ValueForecastModelResponse(
                 name=m.model_name,
+                degraded=m.degraded,
+                reason=m.reason,
                 baseline_pred=m.baseline_pred,
                 augmented_pred=None,
                 actual_last=m.actual_last,

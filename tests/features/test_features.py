@@ -8,20 +8,15 @@ import pytest
 
 from features.market_features import FeatureMetadata, MarketFeatureBatch, compute_market_features
 from features.text_features import TextFeatureBatch, compute_text_features, _score_sentiment
-from features.vision_features import VisionFeatureBatch, compute_vision_features
 from features.social_features import SocialFeatureBatch, compute_social_features
 from features.fundamental_features import FundamentalFeatureBatch, compute_fundamental_features
-from features.aggregation import AggregatedFeatureRow, aggregate_features
 from ingestion.market import MarketSnapshot
 from ingestion.reddit import RedditPost
 from ingestion.news import NewsArticle
 from ingestion.fundamentals import FundamentalSnapshot
-from ingestion.vision import ChartImageRecord
 
 
-# ═══════════════════════════════════════════════════════════════════════════════
 # Feature Metadata Contract Tests
-# ═══════════════════════════════════════════════════════════════════════════════
 
 class TestFeatureMetadataContract:
     """Every feature batch MUST include metadata (Section 9)."""
@@ -38,16 +33,6 @@ class TestFeatureMetadataContract:
         batch = compute_text_features(effective_date="2026-06-30", reddit_posts=posts)
         assert isinstance(batch.metadata, FeatureMetadata)
         assert batch.metadata.support_count > 0
-
-    def test_vision_batch_has_metadata(self):
-        records = [ChartImageRecord(
-            image_id="chart1", ticker="AAPL",
-            source_url="https://finviz.com/chart.ashx?t=AAPL",
-            embedding=[0.1] * 32,
-        )]
-        batch = compute_vision_features(records, "2026-06-30")
-        assert isinstance(batch.metadata, FeatureMetadata)
-        assert batch.metadata.support_count == 1
 
     def test_social_batch_has_metadata(self):
         posts = _make_reddit_posts(10)
@@ -68,9 +53,7 @@ class TestFeatureMetadataContract:
         assert batch.metadata.source_reliability == 0.0
 
 
-# ═══════════════════════════════════════════════════════════════════════════════
 # Market Features Tests
-# ═══════════════════════════════════════════════════════════════════════════════
 
 class TestMarketFeatures:
     def test_computes_lagged_returns(self):
@@ -112,9 +95,7 @@ class TestMarketFeatures:
         assert "volume_z_20d" in d
 
 
-# ═══════════════════════════════════════════════════════════════════════════════
 # Text Features Tests
-# ═══════════════════════════════════════════════════════════════════════════════
 
 class TestTextFeatures:
     def test_sentiment_scoring(self):
@@ -162,41 +143,6 @@ class TestTextFeatures:
         assert batch.news_doc_count > 0
 
 
-# ═══════════════════════════════════════════════════════════════════════════════
-# Vision Features Tests
-# ═══════════════════════════════════════════════════════════════════════════════
-
-class TestVisionFeatures:
-    def test_computes_embedding_features(self):
-        records = [ChartImageRecord(
-            image_id="chart1", ticker="AAPL",
-            source_url="https://finviz.com/chart.ashx?t=AAPL",
-            embedding=[0.1] * 32,
-        )]
-        batch = compute_vision_features(records, "2026-06-30")
-        assert batch.embedding_mean is not None
-        assert batch.visual_trend_score is not None
-        assert batch.chart_available is True
-
-    def test_empty_records_marks_missing(self):
-        batch = compute_vision_features([], "2026-06-30")
-        assert batch.metadata.missingness.get("no_charts") is True
-        assert batch.chart_available is False
-
-    def test_to_dict_prefixed(self):
-        records = [ChartImageRecord(
-            image_id="chart1", ticker="AAPL",
-            source_url="https://finviz.com/chart.ashx?t=AAPL",
-            embedding=[0.05] * 32,
-        )]
-        batch = compute_vision_features(records, "2026-06-30")
-        d = batch.to_dict()
-        assert all(k.startswith("vision_") for k in d.keys())
-
-
-# ═══════════════════════════════════════════════════════════════════════════════
-# Social Features Tests
-# ═══════════════════════════════════════════════════════════════════════════════
 
 class TestSocialFeatures:
     def test_computes_volume_signals(self):
@@ -222,15 +168,13 @@ class TestSocialFeatures:
         assert all(k.startswith("social_") for k in d.keys())
 
 
-# ═══════════════════════════════════════════════════════════════════════════════
 # Fundamental Features Tests
-# ═══════════════════════════════════════════════════════════════════════════════
 
 class TestFundamentalFeatures:
-    def test_computes_pe_vs_sector(self):
+    def test_preserves_observed_pe_ratio(self):
         snapshot = _make_fundamental_snapshot()
         batch = compute_fundamental_features(snapshot, "2026-06-30")
-        assert batch.pe_vs_sector is not None
+        assert batch.pe_ratio == snapshot.pe_ratio
 
     def test_computes_target_upside(self):
         snapshot = _make_fundamental_snapshot()
@@ -244,51 +188,6 @@ class TestFundamentalFeatures:
         assert all(k.startswith("fund_") for k in d.keys())
 
 
-# ═══════════════════════════════════════════════════════════════════════════════
-# Aggregation Tests
-# ═══════════════════════════════════════════════════════════════════════════════
-
-class TestAggregation:
-    def test_full_aggregation(self):
-        now = datetime.now(timezone.utc)
-        market = MarketFeatureBatch(ticker="AAPL", effective_date="2026-06-30",
-                                    ret_1d_lag1=0.01, vol_20d=0.02)
-        market.metadata = FeatureMetadata(support_count=250, source_reliability=1.0, source_name="yfinance")
-
-        row = aggregate_features("AAPL", "run1", now, "2026-06-30", market=market)
-        assert row.total_sources_with_data >= 1
-        assert row.overall_confidence > 0
-
-    def test_degraded_when_no_market(self):
-        now = datetime.now(timezone.utc)
-        row = aggregate_features("AAPL", "run1", now, "2026-06-30", market=None)
-        assert "insufficient_market_data" in row.degraded_reasons
-
-    def test_market_feature_dict(self):
-        now = datetime.now(timezone.utc)
-        market = MarketFeatureBatch(ticker="AAPL", effective_date="2026-06-30",
-                                    ret_1d_lag1=0.01, vol_20d=0.02)
-        market.metadata = FeatureMetadata(support_count=250, source_reliability=1.0, source_name="yfinance")
-
-        row = aggregate_features("AAPL", "run1", now, "2026-06-30", market=market)
-        d = row.market_feature_dict()
-        assert "ret_1d_lag1" in d
-        assert d["ret_1d_lag1"] == 0.01
-
-    def test_alternative_feature_dict_empty_when_no_alt(self):
-        now = datetime.now(timezone.utc)
-        market = MarketFeatureBatch(ticker="AAPL", effective_date="2026-06-30")
-        market.metadata = FeatureMetadata(support_count=250, source_reliability=1.0, source_name="yfinance")
-
-        row = aggregate_features("AAPL", "run1", now, "2026-06-30", market=market)
-        alt = row.alternative_feature_dict()
-        # All None
-        assert all(v is None for v in alt.values())
-
-
-# ═══════════════════════════════════════════════════════════════════════════════
-# Helpers
-# ═══════════════════════════════════════════════════════════════════════════════
 
 def _make_market_snapshots(n: int) -> list[MarketSnapshot]:
     """Generate n days of synthetic market data."""

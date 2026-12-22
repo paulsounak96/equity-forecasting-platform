@@ -2,7 +2,7 @@
 
 Source: SEC EDGAR (sec.gov), public data.
 Access: Free API, no auth (just User-Agent header required).
-Rate limit: 10 requests/sec. No CAPTCHA.
+Requests identify the caller and should follow SEC access guidance.
 
 On SEC fetch failure, returns no filings.
 """
@@ -74,6 +74,8 @@ def fetch_filings(
     Uses the EDGAR submissions API.
     Never crashes.
     """
+    if lookback_days < 1:
+        raise ValueError("lookback_days must be positive")
     if cache_dir is None:
         cache_dir = Path("data/raw/filings")
     cache_dir.mkdir(parents=True, exist_ok=True)
@@ -86,7 +88,11 @@ def fetch_filings(
         try:
             cached = json.loads(cache_file.read_text(encoding="utf-8"))
             cached_at = datetime.fromisoformat(cached["fetched_at"])
-            if cached.get("source") == "sec_edgar" and (now - cached_at).total_seconds() < 24 * 3600:
+            age = (now - cached_at).total_seconds()
+            if (cached.get("source") == "sec_edgar"
+                    and cached.get("ticker") == ticker.upper()
+                    and cached.get("lookback_days") == lookback_days
+                    and 0 <= age < 24 * 3600):
                 filings = [FilingRecord(**f) for f in cached["filings"]]
                 return filings, FilingsIngestionResult(
                     source="filings_cache",
@@ -97,7 +103,7 @@ def fetch_filings(
                     coverage_end=filings[-1].filed_date if filings else None,
                     staleness_seconds=(now - cached_at).total_seconds(),
                 )
-        except (json.JSONDecodeError, KeyError, TypeError):
+        except (json.JSONDecodeError, KeyError, TypeError, ValueError):
             pass
 
     # Try real EDGAR fetch
@@ -115,6 +121,7 @@ def fetch_filings(
             "fetched_at": now.isoformat(),
             "source": source,
             "ticker": ticker.upper(),
+            "lookback_days": lookback_days,
             "filings": [asdict(f) for f in filings],
         }
         try:

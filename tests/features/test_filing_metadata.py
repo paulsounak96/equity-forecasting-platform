@@ -17,3 +17,6 @@ def test_filing_counts_respect_effective_date():
     assert batch.sec_10k_count_30d == 0
     assert batch.sec_days_since_latest is not None
     assert 10 <= batch.sec_days_since_latest <= 11
+    assert batch.sec_sentiment_mean is None
+    assert batch.sentiment_mean is None
+    assert batch.metadata.missingness["no_filing_text"] is True

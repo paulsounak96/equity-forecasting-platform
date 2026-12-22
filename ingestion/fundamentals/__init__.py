@@ -1,8 +1,7 @@
 """Finviz fundamentals ingestion — P/E, EPS, analyst targets, insider data, charts.
 
 Source: finviz.com (free tier).
-Access: finvizfinance library or direct HTTP GET.
-No API key required, mild rate limits (1-2 req/sec safe), no CAPTCHA.
+Access: finvizfinance library. Availability depends on site access.
 
 If Finviz is unavailable, fields remain missing.
 """
@@ -20,7 +19,7 @@ logger = logging.getLogger(__name__)
 
 @dataclass
 class FundamentalSnapshot:
-    """Point-in-time fundamental data for a ticker."""
+    """One live fundamental snapshot for a ticker."""
     ticker: str
     fetched_at: str  # ISO datetime
     # Valuation
@@ -81,7 +80,10 @@ def fetch_fundamentals(
         try:
             cached = json.loads(cache_file.read_text(encoding="utf-8"))
             cached_at = datetime.fromisoformat(cached["fetched_at"])
-            if cached.get("source") == "finviz" and (now - cached_at).total_seconds() < 4 * 3600:
+            age = (now - cached_at).total_seconds()
+            if (cached.get("source") == "finviz"
+                    and cached.get("ticker") == ticker.upper()
+                    and 0 <= age < 4 * 3600):
                 snap = FundamentalSnapshot(**{k: v for k, v in cached["data"].items()
                                              if k in FundamentalSnapshot.__dataclass_fields__})
                 fields = sum(1 for key, value in asdict(snap).items()
@@ -93,7 +95,7 @@ def fetch_fundamentals(
                     fields_failed=0,
                     staleness_seconds=(now - cached_at).total_seconds(),
                 )
-        except (json.JSONDecodeError, KeyError, TypeError):
+        except (json.JSONDecodeError, KeyError, TypeError, ValueError):
             pass
 
     # Try real Finviz fetch
