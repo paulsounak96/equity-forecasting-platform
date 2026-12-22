@@ -218,7 +218,7 @@ def get_filing_signals(ticker: str) -> dict:
 def get_text_signals(ticker: str, company_name: str = "") -> dict:
     """Tool: Combined text signals from all sources (Reddit + News + SEC).
 
-    Backward-compatible interface used by augmented forecast.
+    Live descriptive summary; not an input to the historical SEC backtest.
     """
     try:
         from ingestion.reddit import fetch_reddit_signals
@@ -391,14 +391,10 @@ def run_baseline_forecast(ticker: str, snapshots: list | None = None) -> dict:
 
 
 def run_augmented_forecast(ticker: str) -> dict:
-    """Return unavailable until dated historical alternative features are stored.
-
-    A current text snapshot repeated across past market rows is not a valid
-    training set and cannot establish incremental predictive value.
-    """
+    """No live augmented model is deployed from the historical SEC pilot."""
     return {
         "success": False, "ticker": ticker, "direction": "uncertain",
-        "probability_up": 0.5, "error": "historical_alternative_features_unavailable",
+        "probability_up": 0.5, "error": "live_augmented_model_not_validated",
     }
 
 

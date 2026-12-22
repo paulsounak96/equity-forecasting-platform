@@ -19,6 +19,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 logger = logging.getLogger(__name__)
+_YFINANCE_CACHE = Path(__file__).resolve().parents[2] / "data" / "raw" / "yfinance_cache"
 
 
 def _exclusive_market_end(now: datetime) -> str:
@@ -117,6 +118,8 @@ def fetch_market_data(
     # Fetch from yfinance
     try:
         import yfinance as yf
+        _YFINANCE_CACHE.mkdir(parents=True, exist_ok=True)
+        yf.set_tz_cache_location(str(_YFINANCE_CACHE))
         df = yf.download(
             ticker,
             start=start_date.strftime("%Y-%m-%d"),

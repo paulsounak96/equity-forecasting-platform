@@ -113,7 +113,7 @@ def run_forecast(request: ForecastRequest) -> ForecastResponse:
         prediction_delta=None,
         source_coverage=coverage["overall_coverage"],
         degraded_mode=True,
-        degraded_reasons=["historical_alternative_features_unavailable"],
+        degraded_reasons=["live_augmented_model_not_validated"],
     )
 
 

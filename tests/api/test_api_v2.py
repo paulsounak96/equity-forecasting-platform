@@ -72,7 +72,7 @@ class TestDirectionForecastEndpoint:
         assert data["effective_date"] == "2026-06-30"
         assert data["source_coverage"] == 0.5
         assert data["augmented_probability_up"] is None
-        assert data["degraded_reasons"] == ["historical_alternative_features_unavailable"]
+        assert data["degraded_reasons"] == ["live_augmented_model_not_validated"]
 
 
 class TestValueForecastEndpoint:

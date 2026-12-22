@@ -14,4 +14,4 @@ Feature batches under `features/` carry numeric values and `FeatureMetadata` wit
 
 ## Required historical panel
 
-For an augmented backtest, each row must have a ticker, market date, prediction cutoff timestamp, source observation timestamp, feature values, missingness flags, and next-session target. Every source observation used in a row must have been available by that row's cutoff. The current repo does not yet produce this panel.
+`pipelines.historical_panel.PanelRow` holds ticker, market session, next-session target, 5 p.m. New York cutoff, market and SEC features, filing accessions, latest acceptance and retrieval timestamps, and missingness indicators. `pipelines.phase2` builds this panel only after both source histories succeed for a ticker. Filing metadata first becomes eligible at the first complete NYSE session after its filing and acceptance dates. Retrieval time records this run's observation, not historical availability. See [historical_experiment.md](historical_experiment.md) for the protocol and limits.

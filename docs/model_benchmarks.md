@@ -1,5 +1,5 @@
 ﻿# Model benchmarks
 
-No measured alternative-data lift is claimed here. The current test suite checks prototype behavior, not predictive usefulness.
+The dated SEC metadata pilot and paired out-of-sample comparison are described in [historical_experiment.md](historical_experiment.md). Its small, mixed differences do not support a stable alternative-data lift claim. Current Reddit, news, and Finviz snapshots remain outside historical training.
 
-A publishable comparison needs a dated alternative-data panel, a fixed prediction cutoff, identical expanding-window splits for market-only and augmented models, train-fold-only preprocessing, a naive forecast reference, and paired out-of-sample metrics. Record the exact source coverage and missingness for every fold, including periods where no augmented prediction is possible.
+ARIMA, exponential smoothing, Random Forest, and XGBoost value forecasts in the app remain separate market-only prototypes. Their holdout protocols differ, so their displayed errors are not a fair model ranking.

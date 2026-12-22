@@ -76,14 +76,16 @@ def show_forecasts(snapshot: ResearchSnapshot) -> None:
                 **{model.model_name: model.baseline_trajectory for model in models},
             })
             st.markdown("**Seven-session adjusted-close projections**")
-            st.line_chart(paths, x="Future session", y=[model.model_name for model in models])
+            st.line_chart(paths, x="Future session", y=[model.model_name for model in models],
+                          alt="Adjusted-close projections from the available market-only models")
             metrics = pd.DataFrame([
                 {"Model": model.model_name, "Projected session 7": model.baseline_pred,
                  "Holdout MAE": model.baseline_metrics.mae,
                  "Holdout rows": model.baseline_metrics.n_samples}
                 for model in models
             ])
-            st.dataframe(metrics, hide_index=True)
+            st.dataframe(metrics, hide_index=True,
+                         alt="Projected seventh-session prices and holdout errors by model")
             st.caption(
                 "Holdout errors are diagnostics only. ARIMA and smoothing use a multi-step "
                 "holdout; tree models use observed lag inputs. These errors are not a fair model ranking."
@@ -92,9 +94,9 @@ def show_forecasts(snapshot: ResearchSnapshot) -> None:
             st.warning("No value model produced a valid forecast.")
 
     st.info(
-        "Augmented forecasts are unavailable. Current alternative-source observations "
-        "cannot be reused as historical training rows. A dated historical panel and paired "
-        "out-of-sample evaluation are needed before making an incremental-value claim."
+        "Live augmented forecasts are unavailable. A separate historical SEC metadata pilot "
+        "found no consistent predictive improvement. Current Reddit, news, and Finviz observations "
+        "cannot be reused as historical training rows."
     )
 
 
@@ -120,7 +122,8 @@ if snapshot is not None:
         {"Session": row.date, "Adjusted close": row.adj_close}
         for row in snapshot.market[-90:]
     ])
-    st.line_chart(history, x="Session", y="Adjusted close")
+    st.line_chart(history, x="Session", y="Adjusted close",
+                  alt="Recent adjusted closing prices for the selected ticker")
     st.caption(
         f"Market source: {snapshot.market_ingestion.source} · "
         f"{len(snapshot.market)} sessions · latest {snapshot.market[-1].date} · "

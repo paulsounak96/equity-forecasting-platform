@@ -6,7 +6,7 @@ Research prototype that places market-only equity forecasts beside current signa
 
 - Market prices come from `yfinance`. Daily bars stop at the last session complete by 5 p.m. New York time. The market-only direction endpoint trains a logistic model on lagged returns and predicts the next unobserved return.
 - Reddit requires `REDDIT_CLIENT_ID` and `REDDIT_CLIENT_SECRET`. News uses `yfinance`; Finviz uses `finvizfinance`; SEC submissions use the public EDGAR JSON API. Unavailable sources return empty results. Source coverage is reported separately from predictive value.
-- The API's direction forecast is **baseline only** until a dated historical alternative-data panel is available. A current alternative-data snapshot cannot be used to backtest an augmented model.
+- The live API's direction forecast is **market only**. A separate historical experiment compares market and market-plus-SEC direction models on dated rows; current Reddit, news, and Finviz snapshots never enter that backtest.
 - ARIMA, exponential smoothing, Random Forest, and XGBoost value models have chronological holdout diagnostics and forward trajectories from market history only. The API returns `null` for augmented value fields. The holdout errors use different prediction protocols and should not be used to rank models.
 - SEC ingestion retrieves filing metadata, not filing body text. Features include form counts and filing recency; filing sentiment is missing until actual filing text is available.
 - The Streamlit app has one entry point, `app.py` at the repository root. It shows market-only forecasts and four recent alternative-source cards with counts, observation times, cache age, and missing states. The old `ui/` directory and Finviz chart path were removed.
@@ -34,6 +34,16 @@ Set `REDDIT_CLIENT_ID`, `REDDIT_CLIENT_SECRET`, and a descriptive `REDDIT_USER_A
 
 `uv pip install -e . --no-deps` also works after installing the requirements if you want an editable package. Historical prices are fetched on demand; unverified files from the retired price pipeline are not used as research inputs.
 
-## Research gap
+## Historical experiment
 
-The next experiment can start from historical daily prices and SEC filing metadata available on demand. It does not require waiting for daily snapshots to accumulate. Build a ticker-by-trading-session panel with a fixed information cutoff and conservative filing availability rule, then evaluate identical expanding-window splits for market-only and filing-augmented models. Fit preprocessing within each training fold, and report paired out-of-sample results with coverage and missingness. Current Reddit, news, and Finviz snapshots remain descriptive until a permitted dated archive is available. This is a research prototype, not a validated trading signal.
+The Phase 2 command backfills five years of daily prices and SEC submission metadata for the predeclared AAPL, MSFT, AMZN, TSLA, and LOGI pilot. It builds a dated ticker-session panel, audits source coverage, and runs paired expanding-window market-only and market-plus-SEC direction tests only when the coverage gate passes. It takes minutes, not days of polling. See [the protocol and measured pilot results](docs/historical_experiment.md).
+
+Set `SEC_USER_AGENT` to a descriptive identity with a real contact email, then run:
+
+```powershell
+. .\.venv\Scripts\Activate.ps1
+$env:SEC_USER_AGENT = "Your Name your@email.com"
+python -m pipelines.phase2 --start 2021-12-21 --end 2026-12-22
+```
+
+The command writes `data/phase2/report.json` and, if the gate passes, `data/phase2/panel.csv`. Raw source caches and outputs are Git-ignored. Live Reddit, news, and Finviz observations remain descriptive. The pilot does not establish a stable predictive improvement or a trading signal.
