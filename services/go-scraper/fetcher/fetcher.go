@@ -45,7 +45,7 @@ func DefaultConfig() Config {
 		JitterRatio:       0.25,
 		TimeoutSeconds:    12.0,
 		RequestsPerSecond: 0.5,
-		UserAgent:         "amazon-product-intelligence/0.1 (go-scraper; contact: local-dev)",
+		UserAgent:         "equity-forecasting-platform/0.1",
 		RawHTMLDir:        "data/raw/html",
 		RawMetadataDir:    "data/raw/metadata",
 	}

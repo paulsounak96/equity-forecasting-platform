@@ -4,11 +4,10 @@ Source: finviz.com (free tier).
 Access: finvizfinance library or direct HTTP GET.
 No API key required, mild rate limits (1-2 req/sec safe), no CAPTCHA.
 
-If finvizfinance is unavailable, falls back to synthetic fundamentals.
+If Finviz is unavailable, fields remain missing.
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import time
@@ -67,7 +66,7 @@ def fetch_fundamentals(
 ) -> tuple[FundamentalSnapshot, FundamentalsIngestionResult]:
     """Fetch fundamental data from Finviz for a ticker.
 
-    Tries finvizfinance library first; on failure, falls back to synthetic data.
+    Uses finvizfinance when available.
     Never crashes.
     """
     if cache_dir is None:
@@ -82,7 +81,7 @@ def fetch_fundamentals(
         try:
             cached = json.loads(cache_file.read_text(encoding="utf-8"))
             cached_at = datetime.fromisoformat(cached["fetched_at"])
-            if (now - cached_at).total_seconds() < 4 * 3600:
+            if cached.get("source") == "finviz" and (now - cached_at).total_seconds() < 4 * 3600:
                 snap = FundamentalSnapshot(**{k: v for k, v in cached["data"].items()
                                              if k in FundamentalSnapshot.__dataclass_fields__})
                 fields = sum(1 for v in asdict(snap).values() if v is not None) - 2  # exclude ticker, fetched_at
@@ -98,15 +97,13 @@ def fetch_fundamentals(
 
     # Try real Finviz fetch
     snapshot = _try_finviz_fetch(ticker, now)
-    if snapshot is None:
-        snapshot = _generate_synthetic_fundamentals(ticker, now)
-        source = "fundamentals_synthetic"
-    else:
-        source = "finviz"
+    source = "finviz" if snapshot is not None else "finviz_unavailable"
+    snapshot = snapshot or FundamentalSnapshot(ticker=ticker.upper(), fetched_at=now.isoformat())
 
     # Cache
     payload = {
         "fetched_at": now.isoformat(),
+        "source": source,
         "ticker": ticker.upper(),
         "data": asdict(snapshot),
     }
@@ -124,6 +121,7 @@ def fetch_fundamentals(
         fields_fetched=fields,
         fields_failed=0,
         staleness_seconds=0,
+        error="finviz_unavailable" if not fields else None,
     )
 
 
@@ -173,34 +171,3 @@ def _try_finviz_fetch(ticker: str, now: datetime) -> FundamentalSnapshot | None:
     except Exception as e:
         logger.warning(f"Finviz fetch failed for {ticker}: {e}")
         return None
-
-
-def _generate_synthetic_fundamentals(ticker: str, now: datetime) -> FundamentalSnapshot:
-    """Generate synthetic fundamental data for demonstration."""
-    import numpy as np
-
-    seed = int(hashlib.md5(f"fund_{ticker}".encode()).hexdigest()[:8], 16)
-    rng = np.random.default_rng(seed)
-
-    price = float(rng.uniform(50, 400))
-    eps = float(rng.uniform(2, 15))
-    pe = price / eps if eps > 0 else None
-
-    return FundamentalSnapshot(
-        ticker=ticker.upper(),
-        fetched_at=now.isoformat(),
-        pe_ratio=round(pe, 2) if pe else None,
-        forward_pe=round(pe * rng.uniform(0.8, 1.1), 2) if pe else None,
-        peg_ratio=round(float(rng.uniform(0.5, 3.0)), 2),
-        eps_ttm=round(eps, 2),
-        eps_next_year=round(eps * float(rng.uniform(0.9, 1.3)), 2),
-        target_price=round(price * float(rng.uniform(0.9, 1.3)), 2),
-        analyst_recommendation=round(float(rng.uniform(1.5, 3.5)), 1),
-        insider_ownership_pct=round(float(rng.uniform(0.5, 15.0)), 2),
-        institutional_ownership_pct=round(float(rng.uniform(40, 90)), 2),
-        short_float_pct=round(float(rng.uniform(1, 15)), 2),
-        price_current=round(price, 2),
-        week_52_high=round(price * float(rng.uniform(1.05, 1.4)), 2),
-        week_52_low=round(price * float(rng.uniform(0.6, 0.95)), 2),
-        chart_url=f"https://finviz.com/chart.ashx?t={ticker.upper()}&ty=c&ta=1&p=d",
-    )

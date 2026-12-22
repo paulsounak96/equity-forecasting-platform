@@ -47,6 +47,29 @@ class TestCoverageEndpoint:
         assert data["overall_coverage"] == 0.0
 
 
+class TestDirectionForecastEndpoint:
+    def test_baseline_only_when_historical_alt_features_missing(self, client):
+        baseline = {
+            "success": True, "direction": "up", "probability_up": 0.53,
+            "effective_date": "2026-06-30",
+        }
+        coverage = {
+            "overall_coverage": 0.5,
+            "source_details": {"news": {"available": True}},
+        }
+        with patch("agents.tools.mcp_tools.run_baseline_forecast", return_value=baseline), \
+             patch("agents.tools.mcp_tools.get_signal_coverage", return_value=coverage), \
+             patch("agents.tools.mcp_tools.run_augmented_forecast", return_value={"success": False}):
+            resp = client.post("/forecast", json={"ticker": "AAPL"})
+
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["effective_date"] == "2026-06-30"
+        assert data["source_coverage"] == 0.5
+        assert data["augmented_probability_up"] is None
+        assert data["degraded_reasons"] == ["historical_alternative_features_unavailable"]
+
+
 class TestValueForecastEndpoint:
     def test_value_forecast_supported_ticker(self, client):
         resp = client.get("/forecast/value/AAPL")

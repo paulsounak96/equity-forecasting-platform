@@ -6,7 +6,6 @@ All endpoints return structured JSON with metadata.
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
 
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
@@ -31,7 +30,7 @@ class ForecastResponse(BaseModel):
     augmented_direction: str | None = None
     augmented_probability_up: float | None = None
     prediction_delta: float | None = None
-    overall_confidence: float
+    source_coverage: float
     degraded_mode: bool
     degraded_reasons: list[str] = []
 
@@ -94,7 +93,6 @@ def run_forecast(request: ForecastRequest) -> ForecastResponse:
         raise HTTPException(status_code=404, detail=f"Ticker '{ticker}' not supported")
 
     run_id = str(uuid.uuid4())[:8]
-    effective_date = datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
     # Run baseline
     baseline = run_baseline_forecast(ticker)
@@ -106,7 +104,8 @@ def run_forecast(request: ForecastRequest) -> ForecastResponse:
 
     # Run augmented if coverage sufficient
     augmented = None
-    if coverage["overall_coverage"] >= 0.3:
+    if any(coverage.get("source_details", {}).get(name, {}).get("available")
+           for name in ("reddit", "news", "fundamentals", "filings")):
         augmented = run_augmented_forecast(ticker)
         if not augmented.get("success"):
             augmented = None
@@ -118,15 +117,15 @@ def run_forecast(request: ForecastRequest) -> ForecastResponse:
     return ForecastResponse(
         ticker=ticker,
         run_id=run_id,
-        effective_date=effective_date,
+        effective_date=baseline["effective_date"],
         baseline_direction=baseline["direction"],
         baseline_probability_up=baseline["probability_up"],
         augmented_direction=augmented["direction"] if augmented else None,
         augmented_probability_up=augmented["probability_up"] if augmented else None,
         prediction_delta=delta,
-        overall_confidence=coverage["overall_coverage"],
+        source_coverage=coverage["overall_coverage"],
         degraded_mode=augmented is None,
-        degraded_reasons=["no_alternative_data"] if augmented is None else [],
+        degraded_reasons=["historical_alternative_features_unavailable"] if augmented is None else [],
     )
 
 

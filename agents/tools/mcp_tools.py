@@ -275,8 +275,11 @@ def get_signal_coverage(ticker: str) -> dict:
 
         sources = {}
 
-        # Market (always assumed available)
-        sources["market"] = {"available": True, "reliability": 1.0}
+        market_result = get_market_features(ticker)
+        sources["market"] = {
+            "available": market_result["success"],
+            "reliability": market_result.get("metadata", {}).get("source_reliability", 0),
+        }
 
         # Reddit
         reddit_result = get_reddit_signals(ticker, resolved.company)
@@ -307,7 +310,7 @@ def get_signal_coverage(ticker: str) -> dict:
         }
 
         # Vision
-        sources["vision"] = {"available": True, "reliability": 0.6}
+        sources["vision"] = {"available": False, "reliability": 0.0}
 
         available_count = sum(1 for s in sources.values() if s["available"])
         overall = available_count / len(sources)
@@ -367,9 +370,11 @@ def run_baseline_forecast(ticker: str) -> dict:
         X = np.array(X_rows)
         y = np.array(y_rows)
 
-        # Train on all but last row, predict last
-        X_train, X_test = X[:-1], X[-1:]
-        y_train = y[:-1]
+        # The last labeled row predicts an already observed return. For live
+        # inference, use the newest window, whose target is still unknown.
+        X_train = X
+        X_test = returns[-5:].reshape(1, -1)
+        y_train = y
         X_train_n, X_test_n = normalize_features(X_train, X_test)
 
         weights = train_logistic_regression(X_train_n, y_train)
@@ -379,6 +384,7 @@ def run_baseline_forecast(ticker: str) -> dict:
         return {
             "success": True,
             "ticker": ticker,
+            "effective_date": snapshots[-1].date,
             "direction": "up" if p_up >= 0.5 else "down",
             "probability_up": round(p_up, 4),
             "model": "logistic_regression_market",
@@ -390,70 +396,15 @@ def run_baseline_forecast(ticker: str) -> dict:
 
 
 def run_augmented_forecast(ticker: str) -> dict:
-    """Tool: Run augmented (market + alternative data) forecast."""
-    try:
-        from ingestion.market import fetch_market_data
-        from pipelines.signals.resolver import resolve_ticker
+    """Return unavailable until dated historical alternative features are stored.
 
-        resolved = resolve_ticker(ticker)
-        if not resolved:
-            return {"success": False, "ticker": ticker, "direction": "uncertain",
-                    "probability_up": 0.5, "error": "ticker_not_resolved"}
-
-        snapshots, _ = fetch_market_data(ticker)
-        if not snapshots or len(snapshots) < 60:
-            return {"success": False, "ticker": ticker, "direction": "uncertain",
-                    "probability_up": 0.5, "error": "insufficient_market_data"}
-
-        # Get text features as extra signals
-        text_result = get_text_signals(ticker, resolved.company)
-        text_features = text_result.get("features", {})
-
-        # Build augmented dataset
-        closes = np.array([s.adj_close for s in snapshots])
-        returns = np.diff(np.log(closes + 1e-10))
-
-        X_market, y_rows = _build_rolling_dataset(returns, window=5)
-        if len(X_market) < 30:
-            return {"success": False, "ticker": ticker, "direction": "uncertain",
-                    "probability_up": 0.5, "error": "insufficient_data"}
-
-        # Append text features as constant columns (latest snapshot applied to all rows)
-        text_vals = [float(v or 0) for v in [
-            text_features.get("text_sentiment_mean", 0),
-            text_features.get("text_polarity_skew", 0),
-            text_features.get("text_recency_weighted_sentiment", 0),
-        ]]
-
-        X_aug = np.column_stack([
-            np.array(X_market),
-            np.tile(text_vals, (len(X_market), 1)),
-        ])
-        y = np.array(y_rows)
-
-        from models.augmented import train_augmented_logistic
-        from models.baselines import predict_logistic_regression, normalize_features
-
-        X_train, X_test = X_aug[:-1], X_aug[-1:]
-        y_train = y[:-1]
-        X_train_n, X_test_n = normalize_features(X_train, X_test)
-
-        weights = train_augmented_logistic(X_train_n, y_train)
-        _, probs = predict_logistic_regression(X_test_n, weights)
-        p_up = float(probs[0])
-
-        return {
-            "success": True,
-            "ticker": ticker,
-            "direction": "up" if p_up >= 0.5 else "down",
-            "probability_up": round(p_up, 4),
-            "model": "logistic_regression_augmented",
-            "feature_set": "market+text",
-            "n_training_samples": len(y_train),
-        }
-    except Exception as e:
-        logger.error(f"run_augmented_forecast failed: {e}")
-        return {"success": False, "ticker": ticker, "direction": "uncertain", "probability_up": 0.5, "error": str(e)}
+    A current text snapshot repeated across past market rows is not a valid
+    training set and cannot establish incremental predictive value.
+    """
+    return {
+        "success": False, "ticker": ticker, "direction": "uncertain",
+        "probability_up": 0.5, "error": "historical_alternative_features_unavailable",
+    }
 
 
 def compare_forecasts(baseline: dict, augmented: dict | None) -> dict:
@@ -508,7 +459,7 @@ def _build_rolling_dataset(
     """
     X = []
     y = []
-    for i in range(window, len(returns) - 1):
+    for i in range(window, len(returns)):
         features = returns[i - window:i].tolist()
         target = 1.0 if returns[i] > 0 else 0.0
         X.append(features)
