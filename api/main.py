@@ -77,7 +77,7 @@ def get_supported_tickers() -> dict:
 @app.post("/forecast", response_model=ForecastResponse)
 def run_forecast(request: ForecastRequest) -> ForecastResponse:
     """Return a market-only direction estimate alongside source availability."""
-    from agents.tools.mcp_tools import (
+    from pipelines.signals.live import (
         run_baseline_forecast,
         get_signal_coverage,
     )
@@ -114,7 +114,7 @@ def run_forecast(request: ForecastRequest) -> ForecastResponse:
 @app.get("/coverage/{ticker}", response_model=CoverageResponse)
 def get_coverage(ticker: str) -> CoverageResponse:
     """Report which current data sources returned observations."""
-    from agents.tools.mcp_tools import get_signal_coverage
+    from pipelines.signals.live import get_signal_coverage
 
     coverage = get_signal_coverage(ticker.upper())
     details = coverage.get("source_details", {})

@@ -182,7 +182,18 @@ def show_forecasts(snapshot: ResearchSnapshot) -> None:
 
 
 st.title("Equity research snapshot")
-st.write("Market-only model prototypes alongside recent Reddit, news, Finviz, and SEC observations.")
+st.caption("Market forecasts alongside recent Reddit, news, Finviz, and SEC observations.")
+with st.expander("Why are alternative sources shown separately?"):
+    st.markdown(
+        "Live forecasts use market prices only. The Reddit, news, and Finviz adapters "
+        "provide current observations, without the dated training history needed for a "
+        "fair augmented backtest."
+    )
+    st.markdown(
+        "A separate five-ticker SEC metadata experiment uses a dated panel, but its "
+        "three test windows did not show consistent improvement. Its result is a "
+        "research finding, not a forecast for the selected ticker."
+    )
 
 with st.form("research_request"):
     tickers = supported_tickers()

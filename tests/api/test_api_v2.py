@@ -44,7 +44,7 @@ class TestCoverageEndpoint:
     def test_coverage_supported_ticker(self, client):
         coverage = {"overall_coverage": 0.4, "sources_available": 2,
                     "source_details": {"market": {"available": True}, "news": {"available": True}}}
-        with patch("agents.tools.mcp_tools.get_signal_coverage", return_value=coverage):
+        with patch("pipelines.signals.live.get_signal_coverage", return_value=coverage):
             resp = client.get("/coverage/AAPL")
         assert resp.status_code == 200
         data = resp.json()
@@ -54,7 +54,7 @@ class TestCoverageEndpoint:
 
     def test_coverage_unsupported_ticker(self, client):
         coverage = {"overall_coverage": 0.0, "sources_available": 0, "source_details": {}}
-        with patch("agents.tools.mcp_tools.get_signal_coverage", return_value=coverage):
+        with patch("pipelines.signals.live.get_signal_coverage", return_value=coverage):
             resp = client.get("/coverage/ZZZZ")
         assert resp.status_code == 200
         data = resp.json()
@@ -71,8 +71,8 @@ class TestDirectionForecastEndpoint:
             "overall_coverage": 0.5,
             "source_details": {"news": {"available": True}},
         }
-        with patch("agents.tools.mcp_tools.run_baseline_forecast", return_value=baseline), \
-             patch("agents.tools.mcp_tools.get_signal_coverage", return_value=coverage):
+        with patch("pipelines.signals.live.run_baseline_forecast", return_value=baseline), \
+             patch("pipelines.signals.live.get_signal_coverage", return_value=coverage):
             resp = client.post("/forecast", json={"ticker": "AAPL"})
 
         assert resp.status_code == 200

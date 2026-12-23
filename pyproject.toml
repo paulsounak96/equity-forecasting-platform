@@ -9,7 +9,7 @@ description = "Equity research prototypes with market forecasts and alternative-
 requires-python = ">=3.10"
 
 [tool.setuptools.packages.find]
-include = ["api*", "agents*", "features*", "ingestion*", "models*", "pipelines*"]
+include = ["api*", "features*", "ingestion*", "models*", "pipelines*"]
 namespaces = true
 
 [tool.pytest.ini_options]

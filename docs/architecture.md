@@ -1,9 +1,19 @@
-﻿# Architecture
+# Architecture
 
-`app.py` is the Streamlit entry point. `api/main.py` exposes market direction, coverage, and value forecast endpoints. `ingestion/` contains source adapters. `features/` computes market, text, social, and fundamental summaries with support counts and missingness. `agents/tools/mcp_tools.py` links the API to the adapters and direction model. `models/forecasting/` contains the four value model prototypes. `services/go-scraper/` is an optional concurrent HTTP fetcher; Python handles source-specific parsing.
+The app and historical experiment share source adapters, but they answer different questions.
 
-`python -m pipelines.phase2` runs a separate dated experiment. `ingestion/filings/history.py` collects SEC submissions and older sidecars, `pipelines/historical_panel.py` aligns filings and market bars to NYSE sessions, and `models/evaluation/paired_backtest.py` compares market-only and market-plus-SEC models. It does not feed live alternative-source snapshots into historical rows.
+```text
+app.py ──> pipelines/research_snapshot.py ──> market-only direction/value models
+                                      └─────> current Reddit, news, Finviz, SEC summaries
 
-The market-only direction endpoint uses lagged market returns. It does not currently train an augmented live model. Alternative source observations are fetched for the current run, not stored as a dated historical training panel. The value models use only market history until such a panel exists. The model comparison code under `models/augmented/` and `models/evaluation/` is a prototype and should not be interpreted as measured alternative-data lift.
+api/main.py ──> live source coverage and market-only forecast endpoints
 
-EDGAR returns filing form, date, and URL metadata. Text features currently include form counts and filing recency; filing body text is not collected. The retired product-scraping, vision, and chat modules were removed because they were unrelated to the current equity workflow.
+pipelines/phase2.py ──> historical prices + SEC submissions
+                    └─> dated NYSE panel ──> paired out-of-sample backtest
+```
+
+`ingestion/` owns network calls and caches. `features/` computes source summaries with support counts and missingness. `models/forecasting/` contains the four market-only value prototypes. `pipelines/signals/live.py` serves the API's source coverage and direction estimate. The Go service in `services/go-scraper/` is a separate, optional generic HTTP fetcher. The app does not use it for source-specific authentication or parsing.
+
+The live UI and API do not deploy an augmented forecast. Current Reddit, Yahoo news, and Finviz records have no matching historical training panel in this repository. The dated SEC workflow uses `ingestion/filings/history.py` for submissions, `pipelines/historical_panel.py` for NYSE alignment, and `models/evaluation/paired_backtest.py` for matched market-only and market-plus-SEC comparisons. `models/augmented/` and `models/evaluation/benchmark.py` are older matrix-level prototypes; their output is not the measured SEC pilot result.
+
+EDGAR supplies filing form, dates, acceptance time where available, and URLs. The project does not fetch filing body text. Form counts and recency are available; filing prose sentiment is missing.

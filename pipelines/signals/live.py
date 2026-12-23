@@ -1,7 +1,4 @@
-"""Source summaries and the live market-only direction estimate.
-
-The API calls these helpers directly; this module does not register an MCP server.
-"""
+"""Source summaries and the live market-only direction estimate."""
 from __future__ import annotations
 
 import logging
@@ -191,45 +188,6 @@ def get_filing_signals(ticker: str) -> dict:
         }
     except Exception as e:
         logger.error(f"get_filing_signals failed: {e}")
-        return {"success": False, "error": str(e), "ticker": ticker, "features": {}, "metadata": {}}
-
-
-def get_text_signals(ticker: str, company_name: str = "") -> dict:
-    """Combine current text signals from Reddit, news, and SEC.
-
-    Live descriptive summary; not an input to the historical SEC backtest.
-    """
-    try:
-        from ingestion.reddit import fetch_reddit_signals
-        from ingestion.news import fetch_news_signals
-        from ingestion.filings import fetch_filings
-        from features.text_features import compute_text_features
-
-        reddit_posts, _ = fetch_reddit_signals(ticker, company_name or ticker)
-        news_articles, _ = fetch_news_signals(ticker)
-        filing_records, _ = fetch_filings(ticker)
-
-        effective_date = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-        batch = compute_text_features(
-            effective_date=effective_date,
-            reddit_posts=reddit_posts if reddit_posts else None,
-            news_articles=news_articles if news_articles else None,
-            filing_records=filing_records if filing_records else None,
-        )
-
-        return {
-            "success": batch.metadata.support_count > 0,
-            "ticker": ticker,
-            "features": batch.to_dict(),
-            "document_count": batch.document_count_30d,
-            "metadata": {
-                "support_count": batch.metadata.support_count,
-                "source_reliability": batch.metadata.source_reliability,
-                "missingness": batch.metadata.missingness,
-            },
-        }
-    except Exception as e:
-        logger.error(f"get_text_signals failed: {e}")
         return {"success": False, "error": str(e), "ticker": ticker, "features": {}, "metadata": {}}
 
 

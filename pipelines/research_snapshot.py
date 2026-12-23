@@ -4,7 +4,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
-from agents.tools.mcp_tools import run_baseline_forecast
 from features.social_features import compute_social_features
 from features.text_features import compute_text_features
 from ingestion.filings import fetch_filings
@@ -13,6 +12,7 @@ from ingestion.market import IngestionResult, MarketSnapshot, fetch_market_data
 from ingestion.news import fetch_news_signals
 from ingestion.reddit import fetch_reddit_signals
 from models.forecasting import compare_value_forecasts
+from pipelines.signals.live import run_baseline_forecast
 from pipelines.signals.resolver import resolve_ticker
 
 
