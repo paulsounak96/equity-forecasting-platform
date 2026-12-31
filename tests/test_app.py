@@ -20,6 +20,7 @@ def test_historical_study_shows_paired_holdout_result():
         0.8249, 0.6391, 0.6436,
     ]
     assert "No demonstrated lift from SEC item codes" in app.info[0].value
+    assert any("Earlier SEC direction pilot" in item.value for item in app.subheader)
 
 
 def test_price_chart_joins_history_to_future_exchange_sessions():

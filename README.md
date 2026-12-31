@@ -1,6 +1,6 @@
 # Alternative Data Equity Forecasting Platform
 
-An equity research prototype with market-only forecasts and current observations from Reddit, Yahoo Finance news, Finviz, and SEC EDGAR. Two separate historical experiments test whether dated SEC filing metadata improves next-session direction or post-filing volatility forecasts. Neither found a stable incremental gain from the SEC fields tested.
+An equity research prototype with market-only forecasts and current observations from Reddit, Yahoo Finance news, Finviz, and SEC EDGAR. Two dated SEC experiments test whether filing metadata improves next-session direction or post-filing volatility forecasts. Neither found a stable incremental gain from the SEC fields tested. In the larger 24-company 8-K study, a market/event model did reduce volatility error by 22.5% against a simple persistence reference; adding SEC item codes did not help that model.
 
 ## What runs today
 
@@ -27,7 +27,7 @@ streamlit run app.py
 
 Open the local URL printed by Streamlit. The **View** control offers **Live ticker** and **Historical study**. In Live ticker, select a symbol and click **Run research**; the first run can take about a minute while the value models fit. The chart shows observed adjusted closes first; dashed model paths start at the last observed close and extend over the next seven NYSE sessions. The source cards report observations, missing fields, observation times, and cache age. A source that cannot be reached stays unavailable.
 
-Select **Historical study** to see the recorded 24-company, 550-event 8-K experiment without fetching live data. It shows the three holdout MAEs and the paired SEC item-code finding. This pooled historical result does not depend on the ticker selected in Live ticker; its compact recorded values live in [`docs/event_volatility_results.json`](docs/event_volatility_results.json).
+Select **Historical study** to see the recorded 24-company, 550-event 8-K experiment without fetching live data. It shows the three holdout MAEs and the paired SEC item-code finding, with a short pointer to the earlier five-ticker direction pilot. The pooled result does not depend on the ticker selected in Live ticker; its compact recorded values live in [`docs/event_volatility_results.json`](docs/event_volatility_results.json).
 
 For a short walkthrough:
 
@@ -67,7 +67,7 @@ Example response shape, using illustrative fixture values rather than a live pre
 
 `baseline_probability_up` is an uncalibrated model output. `source_coverage` is the fraction of five sources with observations, including market data. Null augmented fields mean no live augmented model was deployed. A successful market-only response is not a degraded run.
 
-## Historical SEC experiment
+## Historical SEC direction pilot
 
 Run the dated panel and paired backtest after setting `SEC_USER_AGENT` in the current shell:
 
@@ -80,9 +80,18 @@ The command backfills historical prices and SEC submission metadata on demand. I
 
 The target is next-session adjusted-close direction at a 5 p.m. New York cutoff. Filing metadata becomes eligible only after a complete NYSE session following its filing and acceptance dates. Reddit, recent news, and Finviz remain outside this historical panel because the current adapters do not provide defensible dated archives for them.
 
-## Event-volatility research study
+## Historical 8-K event-volatility study
 
 A separate, fixed 24-company experiment asks whether SEC 8-K item codes improve a forecast of five-session realized volatility **after a filing event**, beyond market and event context. The 2025–2026 holdout contained 550 events. A market/event ridge model reduced MAE by 22.5% versus a simple trailing-volatility reference, but adding the SEC item codes made MAE 0.7% worse than the matched market/event model. The paired interval for the SEC difference crossed zero. The **Historical study** app view displays this recorded comparison; [the study report](docs/event_volatility_experiment.md) gives the protocol, coverage audit, diagnostics, and limits. The live ticker forecasts remain market-only.
+
+To reproduce the study in the activated environment, use a descriptive SEC contact identity:
+
+```powershell
+$env:SEC_USER_AGENT = "Your Name your@email.com"
+python -m pipelines.phase4
+```
+
+The command writes the full audit, event panel, and held-out predictions under ignored `data/phase4/`. It downloads historical records on demand; it does not wait for new observations to accumulate. The app reads the **recorded** result extract in `docs/event_volatility_results.json`, so rerunning the command does not silently change the published UI. A later run can differ if upstream SEC records or adjusted prices change; record it as a revision before changing the published extract.
 
 ## Repository map
 

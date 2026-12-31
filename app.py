@@ -232,6 +232,15 @@ def show_historical_study() -> None:
         f"{result['generated_at'][:10]} run, not refreshed when you choose a ticker."
     )
     st.caption("Full protocol, diagnostics, and limits: docs/event_volatility_experiment.md")
+    st.divider()
+    st.subheader("Earlier SEC direction pilot")
+    st.write(
+        "A separate five-ticker backtest compared next-session direction models "
+        "with and without dated SEC form counts and recency. Across three test "
+        "windows, the SEC fields showed no consistent improvement. This pilot "
+        "has a different target and cohort from the 8-K study above."
+    )
+    st.caption("Pilot protocol and results: docs/historical_experiment.md")
 
 
 st.title("Equity research snapshot")
