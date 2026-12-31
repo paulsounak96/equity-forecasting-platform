@@ -1,1 +1,1 @@
-"""Cross-sectional signal extraction from a single scrape batch."""
+"""Ticker resolution for the equity research pipeline."""

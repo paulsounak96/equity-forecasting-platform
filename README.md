@@ -1,256 +1,114 @@
-# Alternative Data to Equity Forecasting Platform
+# Alternative Data Equity Forecasting Platform
 
-An end-to-end alternative-data-driven equity forecasting platform that ingests heterogeneous signals from four public sources, transforms them into coverage-aware features, and evaluates their incremental predictive value over market-only baselines.
+An equity research prototype with market-only forecasts and current observations from Reddit, Yahoo Finance news, Finviz, and SEC EDGAR. Two dated SEC experiments test whether filing metadata improves next-session direction or post-filing volatility forecasts. Neither found a stable incremental gain from the SEC fields tested. In the larger 24-company 8-K study, a market/event model did reduce volatility error by 22.5% against a simple persistence reference; adding SEC item codes did not help that model.
 
-The central question: **Given noisy, partially missing alternative data, when does it actually help forecasting, and how do we explain that honestly?**
+## What runs today
 
----
+| Component | Current use | Historical model input? |
+| --- | --- | --- |
+| Adjusted daily prices (`yfinance`) | Next-session direction and seven-session price paths | Yes |
+| Reddit posts | Recent mention and engagement summaries when API access is configured | No |
+| Yahoo Finance news | Recent dated headline counts and keyword sentiment | No |
+| Finviz | Current valuation and ownership snapshot | No |
+| SEC EDGAR | Recent filing metadata in the app; dated submissions backfills in two experiments | Yes, in the separate SEC experiments |
 
-## System Overview
+The live direction model is logistic regression on lagged market returns. ARIMA, exponential smoothing, Random Forest, and XGBoost produce market-only adjusted-close paths. Their holdout errors use different prediction protocols, so the app does not rank them by those numbers. Current alternative-source snapshots are descriptive evidence; none is copied into a historical training row or used in the live forecast. Source availability is not predictive confidence.
 
-The user provides a stock ticker. The system returns:
-- A baseline (market-only) forecast
-- An alternative-data-augmented forecast (when coverage allows)
-- 7-day price trajectories from 4 model families
-- Uncertainty, coverage, and confidence indicators
-- An explanation of why the prediction shifted (or didn't)
-- A chat interface for exploring results
+## Quick start
 
-**Supported tickers:** AAPL, LOGI, SONY, MSFT, GOOGL, AMZN, TSLA, NVDA, META
+From the repository root in PowerShell, using Python 3.10+ and `uv`:
 
----
-
-## Architecture
-
-```
-┌─────────────────────────────────────────────────────────────────────┐
-│  app.py (Streamlit UI) ← entry point                                │
-├─────────────────────────────────────────────────────────────────────┤
-│  INGESTION LAYER (ingestion/)                                       │
-│  ┌──────────┐ ┌──────────┐ ┌──────────────┐ ┌───────────┐           │
-│  │  Market   │ │  Reddit  │ │ Yahoo News   │ │  Finviz   │          │
-│  │ (yfinance)│ │  (PRAW)  │ │ (.news API)  │ │(finviz lib)│         │
-│  └──────────┘ └──────────┘ └──────────────┘ └───────────┘           │
-│  ┌──────────┐ ┌──────────────────────────────────────────┐          │
-│  │SEC EDGAR │ │  Go Fetcher (optional, concurrent I/O)    │         │
-│  │(JSON API)│ │  services/go-scraper (goroutines + rate   │         │
-│  └──────────┘ │  limiting + exponential backoff)          │         │
-│               └──────────────────────────────────────────┘          │
-├─────────────────────────────────────────────────────────────────────┤
-│  FEATURE ENGINEERING (features/)                                    │
-│  market | text | social | fundamental | vision | aggregation        │
-├─────────────────────────────────────────────────────────────────────┤
-│  MODELS (models/)                                                   │
-│  Direction: Logistic, DecisionTree, HistoricalMean                  │
-│  Value:     ARIMA, ExpSmoothing, RandomForest, XGBoost (7-day)      │
-│  Evaluation: Rolling time-split benchmarks                          │
-│  Explainability: Feature attribution + delta interpretation         │
-├─────────────────────────────────────────────────────────────────────┤
-│  AGENT LAYER (agents/)                                              │
-│  Keyword agent (built-in) + LLM agent (GPT-4o-mini, optional)       │
-│  MCP tool interface for structured queries                          │
-└─────────────────────────────────────────────────────────────────────┘
-```
-
-## Data Sources
-
-| Source | Library | What's collected | Signal type |
-|--------|---------|-----------------|-------------|
-| **Market** | `yfinance` | OHLCV price history, index benchmarks | Lagged returns, volatility, volume z-scores |
-| **Reddit** | `praw` (optional) or JSON API | Posts from r/stocks, r/wallstreetbets, r/investing, r/options | Sentiment, mention velocity, engagement volume |
-| **Yahoo News** | `yfinance .news` | Headlines, publishers, timestamps | Headline sentiment, publication frequency |
-| **Finviz** | `finvizfinance` or HTTP | P/E, EPS, analyst targets, short float, insider ownership, chart images | Valuation ratios, analyst consensus, visual patterns |
-| **SEC EDGAR** | JSON API (`sec.gov`) | 10-K, 10-Q, 8-K filings — risk factors, MD&A | Risk language delta, filing sentiment |
-
-All sources are accessed via official APIs or unprotected public endpoints. No CAPTCHA risk.
-
----
-
-## Models
-
-### Direction Classification (next-day return up/down)
-- **Baseline:** Logistic regression, decision tree, historical mean — market features only
-- **Augmented:** Same architectures + alternative data features (text sentiment, social volume, fundamentals)
-
-### Value Forecasting (7-day price trajectory)
-- **ARIMA** — autoregressive integrated moving average
-- **Exponential Smoothing** — trend + seasonality decomposition
-- **Random Forest** — ensemble of decision trees with lagged features
-- **XGBoost** — gradient-boosted trees with lagged + alternative features
-
-All models trained on rolling time splits. No random shuffles. Augmented models never hide baseline performance.
-
----
-
-## Quick Start
-
-### 1. Install dependencies
-
-```bash
-pip install -r requirements.txt
-```
-
-### 2. Run the UI
-
-```bash
+```powershell
+uv venv .venv
+. .\.venv\Scripts\Activate.ps1
+uv pip install -r requirements.txt
 streamlit run app.py
 ```
 
-### 3. (Optional) Enable LLM chat
+Open the local URL printed by Streamlit. The **View** control offers **Live ticker** and **Historical study**. In Live ticker, select a symbol and click **Run research**; the first run can take about a minute while the value models fit. The chart shows observed adjusted closes first; dashed model paths start at the last observed close and extend over the next seven NYSE sessions. The source cards report observations, missing fields, observation times, and cache age. A source that cannot be reached stays unavailable.
 
-```bash
-pip install openai
-```
-Then enter your OpenAI API key in the sidebar.
+Select **Historical study** to see the recorded 24-company, 550-event 8-K experiment without fetching live data. It shows the three holdout MAEs and the paired SEC item-code finding, with a short pointer to the earlier five-ticker direction pilot. The pooled result does not depend on the ticker selected in Live ticker; its compact recorded values live in [`docs/event_volatility_results.json`](docs/event_volatility_results.json).
 
-### 4. (Optional) Enable Go concurrent fetching
+For a short walkthrough:
 
-Install Go from https://go.dev/dl/, then the app auto-compiles the binary on first use.
-Or compile manually:
+1. Show the last observed session and where the shaded projection region begins.
+2. Read the next-session direction estimate as **uncalibrated**, then inspect the price paths and the holdout caveat.
+3. Check the four source cards. Point out that their coverage and freshness describe data access, not model quality.
+4. Select **Historical study** to discuss the 8-K event study, then use [the study report](docs/event_volatility_experiment.md) for its protocol and limits. The earlier [direction pilot](docs/historical_experiment.md) is documented separately.
 
-```bash
-cd services/go-scraper
-go build -o go-scraper.exe ./cmd
-```
+Reddit requires `REDDIT_CLIENT_ID`, `REDDIT_CLIENT_SECRET`, and a descriptive `REDDIT_USER_AGENT`. EDGAR requests require `SEC_USER_AGENT` containing a real contact identity. Set these in your local shell; do not commit credentials or contact details. News and Finviz can still be unavailable because of source access or response changes. The app can display the market-only result when an alternative source is missing.
 
-### 5. Run the FastAPI (programmatic access)
+## API
 
-```bash
-uvicorn api.main:app --reload
-```
+In a second terminal, activate the same virtual environment and run `uvicorn api.main:app --reload`. The main endpoints are `GET /health`, `GET /tickers`, `POST /forecast`, `GET /coverage/{ticker}`, and `GET /forecast/value/{ticker}?horizon_days=7`.
 
-Endpoints:
-- `GET /health` — service health
-- `GET /tickers` — supported tickers
-- `POST /forecast` — full pipeline for a ticker
-- `GET /coverage?ticker=AAPL` — signal coverage
-
-### 6. Run tests
-
-```bash
-pytest tests/ --tb=short -q
+```powershell
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/forecast `
+  -ContentType application/json -Body '{"ticker":"AAPL"}'
 ```
 
----
+Example response shape, using illustrative fixture values rather than a live prediction:
 
-## Repository Structure
-
-```
-app.py                     # Streamlit UI (main entry point)
-pyproject.toml             # Project metadata + pytest config
-go.work                   # Go workspace (points to go-scraper)
-requirements.txt           # Pinned Python dependencies
-
-ingestion/
-├── market/               # yfinance OHLCV + index benchmarks
-├── reddit/               # PRAW or public JSON API
-├── news/                 # yfinance .news headlines
-├── fundamentals/         # Finviz fundamentals + chart images
-├── filings/              # SEC EDGAR JSON API
-├── vision/               # Finviz chart image fetching
-└── go_fetcher.py         # Python wrapper for Go concurrent binary
-
-features/
-├── market_features.py    # Lagged returns, volatility, relative strength
-├── text_features.py      # Sentiment from Reddit + News + SEC
-├── social_features.py    # Post volume, upvote ratios, velocity
-├── fundamental_features.py  # P/E ratios, analyst consensus, insider
-├── vision_features.py    # Chart image embeddings (synthetic)
-└── aggregation.py        # Combine all feature types + confidence
-
-models/
-├── baselines/            # Logistic, decision tree, historical mean
-├── augmented/            # Market + alternative data
-├── forecasting/          # ARIMA, ExpSmoothing, RF, XGBoost (7-day)
-├── evaluation/           # Benchmark comparison framework
-├── explainability/       # SHAP-style feature attribution
-└── equity/               # Cross-sectional equity classification
-
-agents/
-├── analyst_agent.py      # Rule-based keyword agent (fallback)
-├── llm_chat.py           # GPT-4o-mini with pipeline context as RAG
-└── tools/
-    └── mcp_tools.py      # Structured MCP tool interface
-
-api/
-├── main.py               # FastAPI v2.0 forecasting endpoints
-└── routes/
-
-pipelines/
-├── signals/              # Ticker resolution, market alignment, aggregation
-└── market_ingestion/     # Market data normalization utilities
-
-services/
-└── go-scraper/           # Go concurrent URL fetcher (goroutines + rate limiting)
-
-observability/            # Run tracking, logging, metrics
-tests/                    # Unit + integration tests
-docs/                     # Architecture, data contracts, failure modes
+```json
+{
+  "ticker": "AAPL",
+  "run_id": "4a9b2c1d",
+  "effective_date": "2026-06-30",
+  "baseline_direction": "up",
+  "baseline_probability_up": 0.53,
+  "augmented_direction": null,
+  "augmented_probability_up": null,
+  "prediction_delta": null,
+  "source_coverage": 0.4,
+  "degraded_mode": false,
+  "degraded_reasons": []
+}
 ```
 
----
+`baseline_probability_up` is an uncalibrated model output. `source_coverage` is the fraction of five sources with observations, including market data. Null augmented fields mean no live augmented model was deployed. A successful market-only response is not a degraded run.
 
-## Fetching Backends
+## Historical SEC direction pilot
 
-The sidebar offers two data fetching modes:
+Run the dated panel and paired backtest after setting `SEC_USER_AGENT` in the current shell:
 
-| Mode | How it works | Advantages | Disadvantages |
-|------|-------------|------------|---------------|
-| **Python (default)** | Sequential calls via `praw`, `yfinance`, `finvizfinance`, `urllib` | No compilation, full API auth (Reddit OAuth), rich parsing | Sequential I/O, slower for batch |
-| **Go (concurrent)** | Compiled Go binary with goroutines + token-bucket rate limiting | 5 parallel workers, 5-10x faster for 20+ URLs, retries with backoff | Requires Go toolchain, no Reddit OAuth |
+```powershell
+$env:SEC_USER_AGENT = "Your Name your@email.com"
+python -m pipelines.phase2 --start 2021-12-21 --end 2026-12-22
+```
 
-Go mode falls back to Python automatically for sources where Python-specific libraries are required (yfinance API, finvizfinance parsing).
+The command backfills historical prices and SEC submission metadata on demand. It writes `data/phase2/panel.csv` and `data/phase2/report.json`; `data/` is Git-ignored. No multi-day polling is needed. The predeclared AAPL, MSFT, AMZN, TSLA, and LOGI pilot yielded 6,275 paired ticker-session rows and 321 filing-event sessions in the 2026-12-22 run. Across three expanding-window tests, market-plus-SEC logistic AUC differences were -0.0002, +0.0103, and +0.0060; Brier differences were +0.0005, -0.0002, and +0.0002 (lower is better). This is mixed evidence, with no consistent predictive improvement. See [the protocol, full results, and limits](docs/historical_experiment.md) before interpreting the numbers.
 
----
+The target is next-session adjusted-close direction at a 5 p.m. New York cutoff. Filing metadata becomes eligible only after a complete NYSE session following its filing and acceptance dates. Reddit, recent news, and Finviz remain outside this historical panel because the current adapters do not provide defensible dated archives for them.
 
-## Chat Agent
+## Historical 8-K event-volatility study
 
-The chat interface supports two modes:
+A separate, fixed 24-company experiment asks whether SEC 8-K item codes improve a forecast of five-session realized volatility **after a filing event**, beyond market and event context. The 2025–2026 holdout contained 550 events. A market/event ridge model reduced MAE by 22.5% versus a simple trailing-volatility reference, but adding the SEC item codes made MAE 0.7% worse than the matched market/event model. The paired interval for the SEC difference crossed zero. The **Historical study** app view displays this recorded comparison; [the study report](docs/event_volatility_experiment.md) gives the protocol, coverage audit, diagnostics, and limits. The live ticker forecasts remain market-only.
 
-- **Keyword mode (default):** Built-in rule-based agent that answers questions about model rankings, forecasts, data sources, confidence, and risks.
-- **LLM mode (with OpenAI API key):** Sends all pipeline results as structured context to GPT-4o-mini for free-form Q&A. Supports multi-turn conversation.
+To reproduce the study in the activated environment, use a descriptive SEC contact identity:
 
-Example questions:
-- "Which model performed best?"
-- "Did alternative data help?"
-- "What's the 7-day forecast for this stock?"
-- "What are the risks?"
-- "Why is the augmented prediction higher than baseline?"
+```powershell
+$env:SEC_USER_AGENT = "Your Name your@email.com"
+python -m pipelines.phase4
+```
 
----
+The command writes the full audit, event panel, and held-out predictions under ignored `data/phase4/`. It downloads historical records on demand; it does not wait for new observations to accumulate. The app reads the **recorded** result extract in `docs/event_volatility_results.json`, so rerunning the command does not silently change the published UI. A later run can differ if upstream SEC records or adjusted prices change; record it as a revision before changing the published extract.
 
-## Design Principles
+## Repository map
 
-1. **Baseline-first** — market-only models are always the reference point
-2. **Alternative data is weak by default** — must prove incremental value
-3. **Missing data is information, not noise** — coverage gaps trigger degraded mode
-4. **Every feature carries metadata** — support counts, staleness, source reliability
-5. **Failure is visible, not hidden** — degraded reasons are surfaced in UI
-6. **Reproducibility beats cleverness** — run artifacts are persisted with IDs
-7. **No leakage** — all signals from day T, target from day T+1
+```text
+app.py / api/main.py     Live research UI and HTTP endpoints
+ingestion/              Market and alternative-source adapters
+features/               Source summaries with support and missingness metadata
+models/                 Direction and value-model prototypes; paired backtest
+pipelines/              Live snapshot and dated SEC panel workflows
+services/go-scraper/    Optional concurrent HTTP batch fetcher
+tests/                  Offline Python and local-server Go checks
+```
 
----
+The Go fetcher handles generic concurrent HTTP requests with pacing and retries. It is optional; the live app uses Python source adapters. From `services/go-scraper`, run `go test ./...` and `go build -o go-scraper.exe ./cmd`. The executable is ignored by Git.
 
-## Failure Handling
+Run the Python checks with `python -m pytest tests -q`. For data fields and failure handling, see [data contracts](docs/data_contracts.md) and [failure modes](docs/failure_modes.md).
 
-The system handles these failure modes gracefully:
+## Limits
 
-- Reddit API rate limit → fall back to public JSON API or skip
-- Yahoo News unavailable for small-cap tickers → continue with other sources
-- Finviz rate throttle → retry with backoff or skip
-- SEC EDGAR filing not available → reduce coverage score
-- Stale signals (>7 days old) → mark staleness in features
-- Model instability → report degraded with reason codes
-- Market holidays → skip non-trading days in alignment
-
-When alternative data coverage falls below threshold, the system serves baseline-only predictions with explicit `degraded_mode` flags and reason codes.
-
----
-
-## Key Metrics
-
-- **109 tests passing** (unit + integration)
-- **6 data sources** (market + 5 alternative)
-- **4 value forecasting models** with 7-day trajectories
-- **5 direction classification models** (3 baseline + 2 augmented)
-- **End-to-end runtime:** seconds to ~2 minutes per ticker
+This is a research prototype, not a trading system. Yahoo prices are an unofficial research feed and adjusted history can be revised. SEC submissions metadata is not filing prose; the app does not claim filing-text sentiment. The live SEC adapter counts 10-K, 10-Q, and 8-K, so it does not cover the 20-F/6-K reporting pattern of foreign issuers such as SONY. The five-ticker pilot is small, selected from currently supported firms, and has survivorship and sector concentration limits. It does not establish calibrated probabilities, portfolio returns, or value from every alternative source.

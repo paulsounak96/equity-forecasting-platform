@@ -1,4 +1,4 @@
-"""Tests for the model layer — baselines, augmented, evaluation, explainability."""
+"""Checks for the small classifier helpers and legacy matrix benchmark."""
 from __future__ import annotations
 
 import numpy as np
@@ -15,15 +15,8 @@ from models.baselines import (
 from models.augmented import (
     train_augmented_logistic,
     build_augmented_features,
-    predict_augmented,
 )
-from models.evaluation.benchmark import compute_metrics, evaluate_models, ModelMetrics
-from models.explainability import explain_prediction, FeatureContribution
-
-
-# ═══════════════════════════════════════════════════════════════════════════════
-# Baseline Models Tests
-# ═══════════════════════════════════════════════════════════════════════════════
+from models.evaluation.benchmark import compute_metrics, evaluate_models
 
 class TestHistoricalMean:
     def test_returns_proportion(self):
@@ -44,16 +37,17 @@ class TestLogisticRegression:
     def test_trains_and_predicts(self):
         rng = np.random.default_rng(42)
         X = rng.normal(0, 1, (100, 5))
-        y = (X[:, 0] > 0).astype(float)  # Simple linear boundary
+        y = (X[:, 0] > 0).astype(float)
 
         w = train_logistic_regression(X, y, n_iter=500)
         preds, probs = predict_logistic_regression(X, w)
         accuracy = np.mean(preds == y)
-        assert accuracy > 0.7  # Should learn the pattern
+        assert accuracy > 0.7
 
     def test_output_shapes(self):
-        X = np.random.randn(50, 3)
-        y = np.random.randint(0, 2, 50).astype(float)
+        rng = np.random.default_rng(43)
+        X = rng.normal(size=(50, 3))
+        y = rng.integers(0, 2, 50).astype(float)
         w = train_logistic_regression(X, y)
         preds, probs = predict_logistic_regression(X, w)
         assert preds.shape == (50,)
@@ -79,8 +73,9 @@ class TestDecisionTree:
         assert "leaf" in tree or "feature" in tree
 
     def test_probabilities_bounded(self):
-        X = np.random.randn(100, 3)
-        y = np.random.randint(0, 2, 100).astype(float)
+        rng = np.random.default_rng(44)
+        X = rng.normal(size=(100, 3))
+        y = rng.integers(0, 2, 100).astype(float)
         tree = train_decision_tree(X, y)
         _, probs = predict_decision_tree(X, tree)
         assert np.all((probs >= 0) & (probs <= 1))
@@ -95,30 +90,29 @@ class TestNormalization:
         assert X_test_n.shape == (1, 2)
 
 
-# ═══════════════════════════════════════════════════════════════════════════════
-# Augmented Models Tests
-# ═══════════════════════════════════════════════════════════════════════════════
-
 class TestAugmentedModels:
     def test_build_augmented_features(self):
         market = {"ret_1d_lag1": 0.01, "vol_20d": 0.015}
         alt = {"text_sentiment_mean": 0.3, "product_discount": None}
         arr, names, n_missing = build_augmented_features(market, alt)
         assert len(arr) == 4
-        assert n_missing == 1  # product_discount is None
+        assert n_missing == 1
 
     def test_augmented_logistic_runs(self):
-        X = np.random.randn(100, 8)
-        y = np.random.randint(0, 2, 100).astype(float)
+        rng = np.random.default_rng(45)
+        X = rng.normal(size=(100, 8))
+        y = rng.integers(0, 2, 100).astype(float)
         w = train_augmented_logistic(X, y)
-        assert w.shape[0] == 9  # 8 features + bias
+        assert w.shape[0] == 9
 
-
-# ═══════════════════════════════════════════════════════════════════════════════
-# Evaluation Tests
-# ═══════════════════════════════════════════════════════════════════════════════
 
 class TestEvaluation:
+    def test_auc_handles_tied_probabilities(self):
+        y = np.array([0, 1, 0, 1], dtype=float)
+        probabilities = np.full(4, 0.5)
+        metrics = compute_metrics(y, np.ones(4), probabilities)
+        assert metrics.auc == 0.5
+
     def test_compute_metrics_basic(self):
         y_true = np.array([1, 1, 0, 0, 1])
         y_pred = np.array([1, 0, 0, 1, 1])
@@ -148,57 +142,12 @@ class TestEvaluation:
         assert not result.degraded
         assert result.n_splits > 0
         assert result.baseline_logistic.auc is not None
+        assert 0 < result.baseline_mean.n_samples < len(y)
 
     def test_evaluate_insufficient_data(self):
-        X = np.random.randn(20, 3)
-        y = np.random.randint(0, 2, 20).astype(float)
+        rng = np.random.default_rng(46)
+        X = rng.normal(size=(20, 3))
+        y = rng.integers(0, 2, 20).astype(float)
         result = evaluate_models(X, X, y, "TEST")
         assert result.degraded
         assert result.degraded_reason == "insufficient_samples"
-
-
-# ═══════════════════════════════════════════════════════════════════════════════
-# Explainability Tests
-# ═══════════════════════════════════════════════════════════════════════════════
-
-class TestExplainability:
-    def test_basic_explanation(self):
-        expl = explain_prediction(
-            ticker="AAPL",
-            effective_date="2026-06-30",
-            baseline_prob=0.55,
-            augmented_prob=0.62,
-            feature_values={"ret_1d_lag1": 0.01, "text_sentiment_mean": 0.3},
-            coverage_score=0.8,
-        )
-        assert expl.baseline_direction == "up"
-        assert expl.augmented_direction == "up"
-        assert expl.prediction_delta == pytest.approx(0.07)
-        assert "bullish" in expl.delta_interpretation.lower() or "toward bullish" in expl.delta_interpretation.lower()
-
-    def test_degraded_explanation(self):
-        expl = explain_prediction(
-            ticker="AAPL",
-            effective_date="2026-06-30",
-            baseline_prob=0.45,
-            augmented_prob=None,
-            feature_values={"ret_1d_lag1": -0.02},
-            coverage_score=0.3,
-        )
-        assert expl.degraded is True
-        assert expl.augmented_direction is None
-        assert expl.coverage_condition == "minimal"
-
-    def test_contributors_sorted_by_magnitude(self):
-        expl = explain_prediction(
-            ticker="AAPL",
-            effective_date="2026-06-30",
-            baseline_prob=0.5,
-            augmented_prob=0.6,
-            feature_values={"ret_1d_lag1": 0.01, "text_sentiment_mean": 0.5, "vol_20d": -0.03},
-            coverage_score=0.7,
-        )
-        if len(expl.top_contributors) >= 2:
-            # Should be sorted by |contribution|
-            contribs = [abs(c.contribution) for c in expl.top_contributors]
-            assert contribs == sorted(contribs, reverse=True)

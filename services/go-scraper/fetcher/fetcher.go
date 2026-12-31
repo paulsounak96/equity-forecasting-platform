@@ -1,7 +1,5 @@
-// Package fetcher provides concurrent HTTP fetching with exponential backoff,
-// jitter, and token-bucket rate limiting.  It writes raw HTML and a JSON
-// metadata sidecar to the same directory layout expected by the Python
-// persistence layer so both scrapers produce interchangeable output.
+// Package fetcher retrieves URL batches with shared request pacing and retries.
+// It stores response bodies alongside request metadata for later inspection.
 package fetcher
 
 import (
@@ -21,7 +19,7 @@ import (
 	"time"
 )
 
-// Config holds all tunable parameters for the fetch worker.
+// Config sets the worker pool, retry policy, pacing, and output paths.
 type Config struct {
 	MaxWorkers        int
 	MaxAttempts       int
@@ -35,7 +33,7 @@ type Config struct {
 	RawMetadataDir    string
 }
 
-// DefaultConfig returns conservative defaults that match the Python pipeline.
+// DefaultConfig returns conservative defaults for the standalone fetcher.
 func DefaultConfig() Config {
 	return Config{
 		MaxWorkers:        5,
@@ -45,7 +43,7 @@ func DefaultConfig() Config {
 		JitterRatio:       0.25,
 		TimeoutSeconds:    12.0,
 		RequestsPerSecond: 0.5,
-		UserAgent:         "amazon-product-intelligence/0.1 (go-scraper; contact: local-dev)",
+		UserAgent:         "equity-forecasting-platform/0.1",
 		RawHTMLDir:        "data/raw/html",
 		RawMetadataDir:    "data/raw/metadata",
 	}
@@ -68,6 +66,8 @@ var retryableCodes = map[int]bool{
 	500: true, 502: true, 503: true, 504: true,
 }
 
+const maxResponseBytes = 10 << 20
+
 // Worker is a rate-limited concurrent HTTP fetch pool.
 type Worker struct {
 	cfg    Config
@@ -77,14 +77,28 @@ type Worker struct {
 }
 
 // New creates a Worker from the given Config.
-func New(cfg Config) *Worker {
+func New(cfg Config) (*Worker, error) {
+	if cfg.MaxWorkers < 1 || cfg.MaxWorkers > 64 || cfg.MaxAttempts < 1 ||
+		!finiteRange(cfg.RequestsPerSecond, 0, 1000) ||
+		!finiteRange(cfg.TimeoutSeconds, 0, 120) ||
+		!finiteRange(cfg.BaseDelaySeconds, 0, 120) ||
+		!finiteRange(cfg.MaxDelaySeconds, 0, 120) ||
+		!finiteRange(cfg.JitterRatio, -1, 1) || cfg.JitterRatio < 0 {
+		return nil, fmt.Errorf("invalid fetcher configuration")
+	}
 	interval := time.Duration(float64(time.Second) / cfg.RequestsPerSecond)
 	return &Worker{
 		cfg:    cfg,
 		client: &http.Client{Timeout: time.Duration(cfg.TimeoutSeconds * float64(time.Second))},
 		ticker: time.NewTicker(interval),
-	}
+	}, nil
 }
+
+func finiteRange(value, low, high float64) bool {
+	return !math.IsNaN(value) && !math.IsInf(value, 0) && value > low && value <= high
+}
+
+func (w *Worker) Close() { w.ticker.Stop() }
 
 // Run fetches all urls concurrently (up to MaxWorkers) and returns results in
 // completion order (not input order).
@@ -145,11 +159,15 @@ func (w *Worker) FetchWithRetries(rawURL string) Result {
 		}
 
 		lastStatus = resp.StatusCode
-		body, readErr := io.ReadAll(resp.Body)
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 		resp.Body.Close()
 		if readErr != nil {
 			lastErr = fmt.Sprintf("read_error:%v", readErr)
 			continue
+		}
+		if len(body) > maxResponseBytes {
+			return Result{URL: rawURL, StatusCode: resp.StatusCode, Attempts: attempt,
+				ElapsedMs: elapsed, Error: "response_too_large"}
 		}
 
 		if retryableCodes[resp.StatusCode] {

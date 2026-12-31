@@ -1,0 +1,77 @@
+{
+  "generated_at": "2026-12-31T12:55:24.462851+00:00",
+  "protocol": "fixed_8k_event_five_session_volatility_v1",
+  "origin_period": {
+    "start": "2018-01-01",
+    "end": "2026-12-22"
+  },
+  "gate": {
+    "passed": true,
+    "issuers": 24,
+    "sectors": 6,
+    "pre2025_events": 1986,
+    "heldout_events": 550,
+    "candidate_event_sessions": 2536,
+    "missing_item_sessions": 0,
+    "item_coverage": 1.0,
+    "requirements": {
+      "issuers": 18,
+      "sectors": 5,
+      "pre2025_events": 500,
+      "heldout_events": 150,
+      "item_coverage": 0.9
+    }
+  },
+  "evaluation": {
+    "overall": {
+      "rows": 550,
+      "persistence_mae": 0.008249066305094283,
+      "market_mae": 0.006391287738175275,
+      "sec_item_mae": 0.006436165428877312,
+      "market_minus_sec_item_mae": -4.487769070203682e-05,
+      "relative_mae_improvement_pct": -0.7021697745507776,
+      "persistence_rmse": 0.012821321790297774,
+      "market_rmse": 0.011190730066673465,
+      "sec_item_rmse": 0.011345809131936774
+    },
+    "paired_month_bootstrap": {
+      "unit": "calendar_month_all_tickers",
+      "months": 24,
+      "repeats": 2000,
+      "lower_95": -8.949904693292268e-05,
+      "upper_95": 2.8440456263945263e-06
+    },
+    "persistence_minus_market_month_bootstrap": {
+      "unit": "calendar_month_all_tickers",
+      "months": 24,
+      "repeats": 2000,
+      "lower_95": 0.0008892777412416228,
+      "upper_95": 0.003098688187819253
+    },
+    "by_year": {
+      "2025": {
+        "rows": 268,
+        "persistence_mae": 0.009122736016455217,
+        "market_mae": 0.006398165387844016,
+        "sec_item_mae": 0.00643707849493481,
+        "market_minus_sec_item_mae": -3.891310709079349e-05,
+        "relative_mae_improvement_pct": -0.6081916413840313,
+        "persistence_rmse": 0.014089635118626974,
+        "market_rmse": 0.01144278403022848,
+        "sec_item_rmse": 0.011496044678834813
+      },
+      "2026": {
+        "rows": 282,
+        "persistence_mae": 0.0074187702673470125,
+        "market_mae": 0.006384751532107108,
+        "sec_item_mae": 0.006435297692340399,
+        "market_minus_sec_item_mae": -5.0546160233291317e-05,
+        "relative_mae_improvement_pct": -0.7916699652149185,
+        "persistence_rmse": 0.01148691603578574,
+        "market_rmse": 0.010945811657079255,
+        "sec_item_rmse": 0.011201164782233285
+      }
+    },
+    "convincing_incremental_lift": false
+  }
+}

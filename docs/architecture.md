@@ -1,56 +1,21 @@
 # Architecture
 
-## Alternative Data to Equity Signal Pipeline
+The app and historical experiments share source adapters, but they answer different questions.
 
-Alternative data signals are treated as exogenous features for equity forecasting, not
-as direct predictors of stock prices.  Causality is explicitly not claimed.
+```text
+app.py ──> pipelines/research_snapshot.py ──> market-only direction/value models
+                                      └─────> current Reddit, news, Finviz, SEC summaries
 
-### Data Flow
+api/main.py ──> live source coverage and market-only forecast endpoints
 
-```
-ingestion/
-  market/        → yfinance OHLCV + index benchmarks
-  reddit/        → PRAW: posts, comments, upvotes
-  news/          → yfinance .news: headlines + metadata
-  fundamentals/  → Finviz: P/E, EPS, analyst targets, short float
-  filings/       → SEC EDGAR: 10-K, 10-Q, 8-K text
-  vision/        → Finviz chart images (synthetic embeddings)
-                         ↓
-features/
-  market_features.py       (lagged returns, volatility, volume z-scores)
-  text_features.py         (sentiment from Reddit + News + SEC)
-  social_features.py       (post volume, upvote ratios, mention velocity)
-  fundamental_features.py  (P/E ratios, analyst consensus, insider activity)
-  vision_features.py       (chart pattern embeddings)
-  aggregation.py           (combine all feature types)
-                         ↓
-models/
-  baselines/     (logistic regression, decision tree, historical mean)
-  augmented/     (market + alternative data models)
-  forecasting/   (ARIMA, ExpSmoothing, RandomForest, XGBoost — 7-day)
-  evaluation/    (benchmark comparisons, metrics)
-  explainability/ (SHAP-style feature attribution)
-                         ↓
-agents/
-  analyst_agent.py  (rule-based reasoning over predictions)
-  llm_chat.py       (GPT-4o-mini with pipeline context as RAG)
-  tools/mcp_tools.py (structured tool interface)
+pipelines/phase2.py ──> historical prices + SEC submissions
+                    └─> dated NYSE panel ──> paired out-of-sample backtest
 ```
 
-### Key Design Decisions
+`ingestion/` owns network calls and caches. `features/` computes source summaries with support counts and missingness. `models/forecasting/` contains the four market-only value prototypes. `pipelines/signals/live.py` serves the API's source coverage and direction estimate. The Go service in `services/go-scraper/` is a separate, optional generic HTTP fetcher. The app does not use it for source-specific authentication or parsing.
 
-- **Leakage invariant**: all alternative-data signals are from trading day T;
-  the forecast target is return on day T+1.  This invariant is enforced in
-  `market_alignment.py` and verified by temporal alignment checks.
+The live UI and API do not deploy an augmented forecast. Current Reddit, Yahoo news, and Finviz records have no matching historical training panel in this repository. The dated SEC workflow uses `ingestion/filings/history.py` for submissions, `pipelines/historical_panel.py` for NYSE alignment, and `models/evaluation/paired_backtest.py` for matched market-only and market-plus-SEC comparisons. `models/augmented/` and `models/evaluation/benchmark.py` are older matrix-level prototypes; their output is not the measured SEC pilot result.
 
-- **Honest lift measurement**: every augmented model is compared against its
-  corresponding market-only baseline trained on the identical split.  Lift
-  is reported in RMSE reduction.
+EDGAR supplies filing form, dates, acceptance time where available, and URLs. The project does not fetch filing body text. Form counts and recency are available; filing prose sentiment is missing.
 
-- **Forward-fill policy**: alternative-data signals are forward-filled over trading
-  days with no data (holidays, source downtime).  Gaps longer than 5 trading
-  days trigger degraded mode.
-
-- **Graceful degradation**: when alternative data coverage is below threshold,
-  the system serves baseline-only predictions with explicit degraded_mode flags.
-
+The later 8-K volatility study follows a separate path: `pipelines/phase4.py` backfills the fixed cohort, `pipelines/event_volatility.py` builds event rows, and `models/evaluation/event_volatility.py` runs the paired validation and holdout test. It tests future five-session movement magnitude, not next-session direction. Streamlit's **Historical study** view reads a compact [recorded result](event_volatility_results.json); it does not recompute the study or deploy a new live forecast. The [full study writeup](event_volatility_experiment.md) gives its protocol and limits.
