@@ -8,6 +8,20 @@ from models.forecasting.train_forecast import ForecastComparison, ModelForecastO
 from pipelines.research_snapshot import ResearchSnapshot
 
 
+def test_historical_study_shows_paired_holdout_result():
+    app = AppTest.from_file("../app.py", default_timeout=10).run()
+    app.segmented_control(key="research_view").set_value("Historical study").run()
+
+    assert not app.exception
+    assert app.metric[0].value == "550"
+    assert app.metric[1].value == "22.5% lower MAE"
+    assert app.metric[2].value == "0.7% higher MAE"
+    assert app.dataframe[0].value["MAE (percentage points)"].round(4).tolist() == [
+        0.8249, 0.6391, 0.6436,
+    ]
+    assert "No demonstrated lift from SEC item codes" in app.info[0].value
+
+
 def test_price_chart_joins_history_to_future_exchange_sessions():
     prices = [
         MarketSnapshot("AAPL", day, close, close, close, close, close, 1000)

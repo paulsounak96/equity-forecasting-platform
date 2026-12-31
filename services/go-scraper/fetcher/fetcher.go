@@ -1,6 +1,5 @@
-// Package fetcher provides concurrent HTTP fetching with exponential backoff,
-// jitter, and token-bucket rate limiting.  It writes raw HTML and a JSON
-// metadata sidecar for downstream inspection.
+// Package fetcher retrieves URL batches with shared request pacing and retries.
+// It stores response bodies alongside request metadata for later inspection.
 package fetcher
 
 import (
@@ -20,7 +19,7 @@ import (
 	"time"
 )
 
-// Config holds all tunable parameters for the fetch worker.
+// Config sets the worker pool, retry policy, pacing, and output paths.
 type Config struct {
 	MaxWorkers        int
 	MaxAttempts       int

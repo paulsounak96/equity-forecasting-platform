@@ -31,6 +31,7 @@ class Submission:
     primary_document: str | None
     source_file: str
     retrieved_at: str
+    items: tuple[str, ...] | None = None
 
 
 def parse_submissions(payload: dict, ticker: str, cik: str, source_file: str,
@@ -67,11 +68,14 @@ def parse_submissions(payload: dict, ticker: str, cik: str, source_file: str,
             value = values[i] if isinstance(values, list) and i < len(values) else None
             return value if isinstance(value, str) and value else None
 
+        item_text = optional("items")
         records.append(Submission(
             ticker=ticker, cik=cik, accession=accession, form=form,
             filing_date=filed.isoformat(), acceptance_datetime=optional("acceptanceDateTime"),
             report_date=optional("reportDate"), primary_document=optional("primaryDocument"),
             source_file=source_file, retrieved_at=retrieved_at,
+            items=tuple(part.strip() for part in item_text.split(",") if part.strip())
+            if item_text else None,
         ))
     return records
 
@@ -114,11 +118,12 @@ def _cached_json(name: str, url: str, cache_dir: Path, user_agent: str,
 
 
 def fetch_submission_history(ticker: str, start: date, end: date,
-                             cache_dir: Path = Path("data/raw/sec_history")) -> list[Submission]:
+                             cache_dir: Path = Path("data/raw/sec_history"),
+                             cik: str | None = None) -> list[Submission]:
     """Fetch recent submissions and overlapping older sidecars, without a row cap."""
     ticker = ticker.upper()
-    cik = _TICKER_TO_CIK.get(ticker)
-    if cik is None:
+    cik = cik or _TICKER_TO_CIK.get(ticker)
+    if cik is None or not re.fullmatch(r"\d{10}", cik):
         raise ValueError(f"No CIK mapping for {ticker}")
     if end < start:
         raise ValueError("end precedes start")
@@ -153,3 +158,25 @@ def fetch_submission_history(ticker: str, start: date, end: date,
 
     by_accession = {record.accession: record for record in records}
     return sorted(by_accession.values(), key=lambda row: (row.filing_date, row.accession))
+
+
+def fetch_ticker_cik_map(cache_dir: Path = Path("data/raw/sec_history")) -> tuple[dict[str, str], str]:
+    """Resolve the fixed research cohort from the SEC's current ticker file."""
+    user_agent = os.environ.get("SEC_USER_AGENT", "")
+    if not _EMAIL.search(user_agent):
+        raise RuntimeError("Set SEC_USER_AGENT to a descriptive name and real contact email")
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    payload, retrieved_at = _cached_json(
+        "company_tickers", "https://www.sec.gov/files/company_tickers.json",
+        cache_dir, user_agent, timedelta(days=1),
+    )
+    mapping = {}
+    for entry in payload.values():
+        if not isinstance(entry, dict):
+            continue
+        ticker, cik = entry.get("ticker"), entry.get("cik_str")
+        if isinstance(ticker, str) and isinstance(cik, int) and cik > 0:
+            mapping[ticker.upper()] = f"{cik:010d}"
+    if not mapping:
+        raise ValueError("SEC ticker file has no usable mappings")
+    return mapping, retrieved_at

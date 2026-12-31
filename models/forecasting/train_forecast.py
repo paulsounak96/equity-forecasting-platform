@@ -2,9 +2,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
-from typing import Any
-
 import numpy as np
 
 
@@ -56,7 +53,12 @@ def _safe_metrics(y_true: np.ndarray, y_pred: np.ndarray) -> ForecastMetrics:
     rmse = float(np.sqrt(np.mean(err ** 2)))
     denom = np.where(np.abs(y_true) < 1e-8, np.nan, np.abs(y_true))
     mape = float(np.nanmean(np.abs(err) / denom) * 100) if np.any(~np.isnan(denom)) else None
-    return ForecastMetrics(mae=round(mae, 4), rmse=round(rmse, 4), mape=round(mape, 4) if mape is not None else None, n_samples=len(y_true))
+    return ForecastMetrics(
+        mae=round(mae, 4),
+        rmse=round(rmse, 4),
+        mape=round(mape, 4) if mape is not None else None,
+        n_samples=len(y_true),
+    )
 
 
 def _build_regression_dataset(
@@ -67,7 +69,7 @@ def _build_regression_dataset(
     if len(closes) <= lag_days + 1:
         return np.empty((0, 0)), np.empty((0,)), []
 
-    log_returns = np.diff(np.log(closes + 1e-10))
+    log_returns = np.diff(np.log(closes))
 
     feature_names = ([f"close_lag_{i}" for i in range(1, lag_days + 1)]
                      + [f"ret_lag_{i}" for i in range(1, lag_days + 1)])
@@ -83,11 +85,7 @@ def _build_regression_dataset(
             row.append(float(closes[t - i]))
 
         for i in range(1, lag_days + 1):
-            ret_idx = t - i - 1
-            if 0 <= ret_idx < len(log_returns):
-                row.append(float(log_returns[ret_idx]))
-            else:
-                row.append(0.0)
+            row.append(float(log_returns[t - i - 1]))
 
         X_rows.append(row)
         y_rows.append(float(closes[t]))

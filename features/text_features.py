@@ -5,7 +5,6 @@ text, which the current ingestion adapter does not collect.
 """
 from __future__ import annotations
 
-import hashlib
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 

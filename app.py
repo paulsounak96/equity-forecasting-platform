@@ -1,7 +1,9 @@
 """Streamlit view of market forecasts and current source observations."""
 from __future__ import annotations
 
+import json
 from datetime import date, timedelta
+from pathlib import Path
 
 import pandas as pd
 import streamlit as st
@@ -181,35 +183,88 @@ def show_forecasts(snapshot: ResearchSnapshot) -> None:
             st.warning("No value model produced a valid forecast.")
 
 
+def show_historical_study() -> None:
+    """Display the recorded holdout result without rerunning the data providers."""
+    result_path = Path(__file__).parent / "docs" / "event_volatility_results.json"
+    result = json.loads(result_path.read_text(encoding="utf-8"))
+    evaluation = result["evaluation"]
+    overall = evaluation["overall"]
+
+    st.header("Historical SEC event study")
+    st.write(
+        "After an 8-K filing, do its item codes help forecast the size of price "
+        "moves over the next five trading sessions? This is a fixed historical "
+        "comparison across 24 companies, not a forecast for the ticker selected "
+        "in the live view."
+    )
+    a, b, c = st.columns(3)
+    a.metric("Held-out filing events", f"{overall['rows']:,}")
+    market_gain = 100 * (1 - overall["market_mae"] / overall["persistence_mae"])
+    item_cost = 100 * (overall["sec_item_mae"] / overall["market_mae"] - 1)
+    b.metric("Market model vs persistence", f"{market_gain:.1f}% lower MAE")
+    c.metric("SEC item codes vs market model", f"{item_cost:.1f}% higher MAE")
+
+    st.subheader("2025–2026 holdout error")
+    errors = pd.DataFrame([
+        {"Model": "Trailing-volatility persistence", "MAE (percentage points)": 100 * overall["persistence_mae"]},
+        {"Model": "Market and filing-event context", "MAE (percentage points)": 100 * overall["market_mae"]},
+        {"Model": "Market, event, and SEC item codes", "MAE (percentage points)": 100 * overall["sec_item_mae"]},
+    ])
+    st.dataframe(
+        errors,
+        hide_index=True,
+        column_config={"MAE (percentage points)": st.column_config.NumberColumn(format="%.4f")},
+        alt="Mean absolute error for three historical event-volatility forecasts",
+    )
+    interval = evaluation["paired_month_bootstrap"]
+    st.info(
+        "**No demonstrated lift from SEC item codes.** The paired market-minus-item "
+        f"MAE difference was {100 * overall['market_minus_sec_item_mae']:+.4f} "
+        "percentage points. A calendar-month bootstrap interval was "
+        f"{100 * interval['lower_95']:+.4f} to {100 * interval['upper_95']:+.4f} "
+        "percentage points, crossing zero. The item-code model was worse in "
+        "both holdout years."
+    )
+    st.caption(
+        "Daily-scale realized-volatility target; lower MAE is better. Both ridge "
+        "models use the same event rows and know an 8-K occurred. The item model "
+        "alone adds disclosure categories. Results are from the recorded "
+        f"{result['generated_at'][:10]} run, not refreshed when you choose a ticker."
+    )
+    st.caption("Full protocol, diagnostics, and limits: docs/event_volatility_experiment.md")
+
+
 st.title("Equity research snapshot")
-st.caption("Market forecasts alongside recent Reddit, news, Finviz, and SEC observations.")
-with st.expander("Why are alternative sources shown separately?"):
-    st.markdown(
-        "Live forecasts use market prices only. The Reddit, news, and Finviz adapters "
-        "provide current observations, without the dated training history needed for a "
-        "fair augmented backtest."
-    )
-    st.markdown(
-        "A separate five-ticker SEC metadata experiment uses a dated panel, but its "
-        "three test windows did not show consistent improvement. Its result is a "
-        "research finding, not a forecast for the selected ticker."
-    )
+st.caption("Live market forecasts and current source observations, with a separate historical SEC study.")
+view = st.segmented_control(
+    "View", ["Live ticker", "Historical study"], default="Live ticker", key="research_view"
+)
 
-with st.form("research_request"):
-    tickers = supported_tickers()
-    ticker = st.selectbox("Ticker", tickers, index=tickers.index("AAPL"))
-    submitted = st.form_submit_button("Run research", type="primary")
+if view == "Historical study":
+    show_historical_study()
+else:
+    with st.expander("Why are alternative sources shown separately?"):
+        st.markdown(
+            "Live forecasts use market prices only. Reddit, news, and Finviz provide "
+            "current observations, without the dated history needed for a fair backtest. "
+            "The historical study above tests dated SEC metadata separately."
+        )
 
-if submitted:
-    try:
-        with st.spinner("Loading market history and available sources..."):
-            st.session_state["research_snapshot"] = load_snapshot(ticker)
-    except Exception as exc:
-        st.session_state.pop("research_snapshot", None)
-        st.error(f"Research run failed: {exc}")
+    with st.form("research_request"):
+        tickers = supported_tickers()
+        ticker = st.selectbox("Ticker", tickers, index=tickers.index("AAPL"))
+        submitted = st.form_submit_button("Run research", type="primary")
 
-snapshot = st.session_state.get("research_snapshot")
-if snapshot is not None:
-    st.caption(f"{snapshot.company} · {snapshot.ticker} · retrieved {snapshot.fetched_at}")
-    show_forecasts(snapshot)
-    show_sources(snapshot)
+    if submitted:
+        try:
+            with st.spinner("Loading market history and available sources..."):
+                st.session_state["research_snapshot"] = load_snapshot(ticker)
+        except Exception as exc:
+            st.session_state.pop("research_snapshot", None)
+            st.error(f"Research run failed: {exc}")
+
+    snapshot = st.session_state.get("research_snapshot")
+    if snapshot is not None:
+        st.caption(f"{snapshot.company} · {snapshot.ticker} · retrieved {snapshot.fetched_at}")
+        show_forecasts(snapshot)
+        show_sources(snapshot)

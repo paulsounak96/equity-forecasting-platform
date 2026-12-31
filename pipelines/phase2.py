@@ -50,6 +50,8 @@ def run_phase2(start: date, end: date, output_dir: Path = Path("data/phase2")) -
         except (RuntimeError, ValueError, OSError) as exc:
             info["filing_error"] = str(exc)
             audit[ticker] = info
+            if "SEC access denied" in str(exc):
+                raise
             continue
         period_filings = [f for f in filings if start.isoformat() <= f.filing_date <= end.isoformat()]
         info["filings_by_form"] = dict(Counter(f.form for f in period_filings))

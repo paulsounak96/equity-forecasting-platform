@@ -1,12 +1,4 @@
-"""Market data ingestion — OHLCV, benchmarks, volatility proxies.
-
-Market data is the system anchor:
-- Always available historically
-- Clean and complete
-- Cheap to acquire
-
-Uses yfinance for equity data with caching to data/raw/.
-"""
+"""Fetch and validate daily market bars from yfinance, with a local cache."""
 from __future__ import annotations
 
 import json
@@ -15,7 +7,6 @@ import math
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
 from zoneinfo import ZoneInfo
 
 logger = logging.getLogger(__name__)
@@ -138,7 +129,7 @@ def fetch_market_data(
                 error="no_data_returned",
             )
 
-        # Handle MultiIndex columns from yfinance
+        # yfinance returns a column level for tickers on some versions.
         if hasattr(df.columns, 'levels'):
             df.columns = df.columns.get_level_values(0)
 
@@ -189,8 +180,8 @@ def fetch_market_data(
             staleness_seconds=0,
         )
 
-    except Exception as e:
-        logger.warning(f"Market data fetch failed for {ticker}: {e}")
+    except Exception as exc:
+        logger.warning("Market data fetch failed for %s: %s", ticker, exc)
         return [], IngestionResult(
             source="yfinance",
             ticker=ticker,
@@ -199,7 +190,7 @@ def fetch_market_data(
             coverage_start=None,
             coverage_end=None,
             staleness_seconds=0,
-            error=str(e),
+            error=str(exc),
         )
 
 

@@ -4,6 +4,24 @@ from urllib.error import HTTPError
 import pytest
 
 from ingestion.filings import history
+from ingestion.market import IngestionResult
+from pipelines import phase2
+
+
+def test_direction_pilot_stops_after_sec_access_denial(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        phase2, "fetch_market_data",
+        lambda ticker, lookback_days: (
+            [], IngestionResult("fixture", ticker, 0, 0, None, None, 0, error="fixture")
+        ),
+    )
+
+    def denied(*args, **kwargs):
+        raise RuntimeError("SEC access denied (403); stop and check access policy")
+
+    monkeypatch.setattr(phase2, "fetch_submission_history", denied)
+    with pytest.raises(RuntimeError, match="SEC access denied"):
+        phase2.run_phase2(date(2024, 1, 1), date(2024, 1, 31), tmp_path)
 
 
 def test_history_reads_recent_and_older_sidecar(monkeypatch, tmp_path):
@@ -67,3 +85,15 @@ def test_sec_access_denial_stops_backfill(monkeypatch, tmp_path):
     monkeypatch.setattr(history, "_read_url", deny)
     with pytest.raises(RuntimeError, match="SEC access denied"):
         history.fetch_submission_history("AAPL", date(2022, 1, 1), date(2026, 1, 1), tmp_path)
+
+
+def test_official_ticker_file_supplies_padded_ciks(monkeypatch, tmp_path):
+    monkeypatch.setenv("SEC_USER_AGENT", "Research Test contact@example.org")
+    monkeypatch.setattr(history.time, "sleep", lambda _: None)
+    monkeypatch.setattr(history, "_read_url", lambda url, agent: {
+        "0": {"ticker": "AAPL", "cik_str": 320193},
+        "1": {"ticker": "JPM", "cik_str": 19617},
+    })
+    mapping, retrieved_at = history.fetch_ticker_cik_map(tmp_path)
+    assert mapping == {"AAPL": "0000320193", "JPM": "0000019617"}
+    assert retrieved_at

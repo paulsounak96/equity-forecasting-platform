@@ -1,6 +1,6 @@
 # Alternative Data Equity Forecasting Platform
 
-An equity research prototype with two deliberately separate views: market-only forecasts for a selected ticker, and current observations from Reddit, Yahoo Finance news, Finviz, and SEC EDGAR. A reproducible historical experiment tests whether dated SEC filing metadata adds value to next-session direction models. The prototype does not report a stable improvement from that metadata.
+An equity research prototype with market-only forecasts and current observations from Reddit, Yahoo Finance news, Finviz, and SEC EDGAR. Two separate historical experiments test whether dated SEC filing metadata improves next-session direction or post-filing volatility forecasts. Neither found a stable incremental gain from the SEC fields tested.
 
 ## What runs today
 
@@ -10,7 +10,7 @@ An equity research prototype with two deliberately separate views: market-only f
 | Reddit posts | Recent mention and engagement summaries when API access is configured | No |
 | Yahoo Finance news | Recent dated headline counts and keyword sentiment | No |
 | Finviz | Current valuation and ownership snapshot | No |
-| SEC EDGAR | Recent filing metadata in the app; five-year submissions backfill in the experiment | Yes, in the separate SEC experiment |
+| SEC EDGAR | Recent filing metadata in the app; dated submissions backfills in two experiments | Yes, in the separate SEC experiments |
 
 The live direction model is logistic regression on lagged market returns. ARIMA, exponential smoothing, Random Forest, and XGBoost produce market-only adjusted-close paths. Their holdout errors use different prediction protocols, so the app does not rank them by those numbers. Current alternative-source snapshots are descriptive evidence; none is copied into a historical training row or used in the live forecast. Source availability is not predictive confidence.
 
@@ -25,14 +25,16 @@ uv pip install -r requirements.txt
 streamlit run app.py
 ```
 
-Open the local URL printed by Streamlit, select a ticker, and click **Run research**. The first run can take about a minute while the value models fit. The chart shows observed adjusted closes first; dashed model paths start at the last observed close and extend over the next seven NYSE sessions. The source cards report observations, missing fields, observation times, and cache age. A source that cannot be reached stays unavailable.
+Open the local URL printed by Streamlit. The **View** control offers **Live ticker** and **Historical study**. In Live ticker, select a symbol and click **Run research**; the first run can take about a minute while the value models fit. The chart shows observed adjusted closes first; dashed model paths start at the last observed close and extend over the next seven NYSE sessions. The source cards report observations, missing fields, observation times, and cache age. A source that cannot be reached stays unavailable.
+
+Select **Historical study** to see the recorded 24-company, 550-event 8-K experiment without fetching live data. It shows the three holdout MAEs and the paired SEC item-code finding. This pooled historical result does not depend on the ticker selected in Live ticker; its compact recorded values live in [`docs/event_volatility_results.json`](docs/event_volatility_results.json).
 
 For a short walkthrough:
 
 1. Show the last observed session and where the shaded projection region begins.
 2. Read the next-session direction estimate as **uncalibrated**, then inspect the price paths and the holdout caveat.
 3. Check the four source cards. Point out that their coverage and freshness describe data access, not model quality.
-4. Open [the historical SEC experiment](docs/historical_experiment.md) to discuss the dated panel, paired test, mixed results, and limitations.
+4. Select **Historical study** to discuss the 8-K event study, then use [the study report](docs/event_volatility_experiment.md) for its protocol and limits. The earlier [direction pilot](docs/historical_experiment.md) is documented separately.
 
 Reddit requires `REDDIT_CLIENT_ID`, `REDDIT_CLIENT_SECRET`, and a descriptive `REDDIT_USER_AGENT`. EDGAR requests require `SEC_USER_AGENT` containing a real contact identity. Set these in your local shell; do not commit credentials or contact details. News and Finviz can still be unavailable because of source access or response changes. The app can display the market-only result when an alternative source is missing.
 
@@ -77,6 +79,10 @@ python -m pipelines.phase2 --start 2021-12-21 --end 2026-12-22
 The command backfills historical prices and SEC submission metadata on demand. It writes `data/phase2/panel.csv` and `data/phase2/report.json`; `data/` is Git-ignored. No multi-day polling is needed. The predeclared AAPL, MSFT, AMZN, TSLA, and LOGI pilot yielded 6,275 paired ticker-session rows and 321 filing-event sessions in the 2026-12-22 run. Across three expanding-window tests, market-plus-SEC logistic AUC differences were -0.0002, +0.0103, and +0.0060; Brier differences were +0.0005, -0.0002, and +0.0002 (lower is better). This is mixed evidence, with no consistent predictive improvement. See [the protocol, full results, and limits](docs/historical_experiment.md) before interpreting the numbers.
 
 The target is next-session adjusted-close direction at a 5 p.m. New York cutoff. Filing metadata becomes eligible only after a complete NYSE session following its filing and acceptance dates. Reddit, recent news, and Finviz remain outside this historical panel because the current adapters do not provide defensible dated archives for them.
+
+## Event-volatility research study
+
+A separate, fixed 24-company experiment asks whether SEC 8-K item codes improve a forecast of five-session realized volatility **after a filing event**, beyond market and event context. The 2025–2026 holdout contained 550 events. A market/event ridge model reduced MAE by 22.5% versus a simple trailing-volatility reference, but adding the SEC item codes made MAE 0.7% worse than the matched market/event model. The paired interval for the SEC difference crossed zero. The **Historical study** app view displays this recorded comparison; [the study report](docs/event_volatility_experiment.md) gives the protocol, coverage audit, diagnostics, and limits. The live ticker forecasts remain market-only.
 
 ## Repository map
 

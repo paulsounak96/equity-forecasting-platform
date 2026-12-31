@@ -15,3 +15,5 @@ Feature batches under `features/` carry numeric values and `FeatureMetadata` wit
 ## Required historical panel
 
 `pipelines.historical_panel.PanelRow` holds ticker, market session, next-session target, 5 p.m. New York cutoff, market and SEC features, filing accessions, latest acceptance and retrieval timestamps, and missingness indicators. `pipelines.phase2` builds this panel only after both source histories succeed for a ticker. Filing metadata first becomes eligible at the first complete NYSE session after its filing and acceptance dates. Retrieval time records this run's observation, not historical availability. See [historical_experiment.md](historical_experiment.md) for the protocol and limits.
+
+The separate `pipelines.event_volatility.EventRow` holds a ticker's eligible 8-K event session, its five-session target end, trailing market features, fixed item indicators, the realized-volatility target, and filing provenance. Missing item metadata remains missing; an event with incomplete item metadata is audited and excluded from the paired item-code test. See [event_volatility_experiment.md](event_volatility_experiment.md).
